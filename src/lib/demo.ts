@@ -87,6 +87,7 @@ interface Spec {
   threads?: ThreadSpec[];
   queue?: { position: number; state: NonNullable<PullRequest["mergeQueueEntry"]>["state"]; eta: number | null; enqueuedH: number };
   evictedH?: number;
+  base?: string;
 }
 
 function build(s: Spec, now: number): PullRequest {
@@ -113,7 +114,7 @@ function build(s: Spec, now: number): PullRequest {
     url,
     repo: s.repo,
     headRefName: s.branch,
-    baseRefName: "main",
+    baseRefName: s.base ?? "main",
     isDraft: !!s.draft,
     mergeable: s.conflict ? "CONFLICTING" : "MERGEABLE",
     mergeStateStatus: s.conflict ? "DIRTY" : s.decision === "APPROVED" ? "CLEAN" : "BLOCKED",
@@ -184,7 +185,7 @@ function specs(): Spec[] {
       reviews: [["mira", "CHANGES_REQUESTED", 27, "head"]],
       threads: [{ path: "src/inbox/useHotkeys.ts", by: [["mira", 27, "This swallows `/` inside inputs. Guard on event target."]] },
                 { path: "src/inbox/Row.tsx", by: [["mira", 26.5, "Focus ring is invisible on the amber rows."]] }] },
-    { repo: "gridworks/api", number: 809, title: "Drop the legacy v1 auth middleware", branch: "you/drop-v1-auth", author: "you", createdH: 60, updatedH: 9, commitH: 33, add: 35, del: 612, ci: "SUCCESS",
+    { repo: "gridworks/api", number: 809, title: "Drop the legacy v1 auth middleware", branch: "you/drop-v1-auth", base: "you/org-cache", author: "you", createdH: 60, updatedH: 9, commitH: 33, add: 35, del: 612, ci: "SUCCESS",
       requests: ["dex"], reviews: [["noor", "COMMENTED", 20, "head"]],
       threads: [{ path: "src/middleware/auth.ts", by: [["noor", 20, "Are any partners still on v1 tokens?"], ["you", 9, "Checked the logs: zero v1 traffic in 30 days."]] }] },
     { repo: "gridworks/web", number: 2276, title: "WIP: settings import/export", branch: "you/settings-io", author: "you", createdH: 10, updatedH: 4, commitH: 4, add: 130, del: 8, draft: true, ci: "PENDING" },

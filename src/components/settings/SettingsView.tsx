@@ -109,7 +109,7 @@ export function SettingsView() {
         </label>
       </Card>
 
-      <Card title="Repositories" hint="owner/repo, one or more (comma or space separated). Up to 25.">
+      <Card id="repos" title="Repositories" hint="owner/repo, one or more (comma or space separated). Up to 25.">
         <ListEditor items={config.repos} onChange={(repos) => update({ repos })} placeholder="acme/api acme/web" validate={(s) => REPO_RE.test(s)} />
       </Card>
 
@@ -153,7 +153,7 @@ export function SettingsView() {
         <TeamsSettings />
       </Card>
 
-      <Card title="Slack identity mapping" hint="Map GitHub logins to a Slack member ID (U012ABC…) or a Slack email (resolved with users.lookupByEmail when a bot token is set).">
+      <Card id="slack-map" title="Slack identity mapping" hint="Map GitHub logins to a Slack member ID (U012ABC…) or a Slack email (resolved with users.lookupByEmail when a bot token is set).">
         <div className="flex gap-2">
           <input value={mapLogin} onChange={(e) => setMapLogin(e.target.value)} placeholder="github-login" className={cx(input, "w-40 font-mono")} />
           <input value={mapValue} onChange={(e) => setMapValue(e.target.value)} placeholder="U012ABCDEF or name@company.com" className={cx(input, "flex-1 font-mono")} />
@@ -182,7 +182,7 @@ export function SettingsView() {
         )}
       </Card>
 
-      <Card title="Slack delivery" hint="Where nudges are sent from.">
+      <Card id="slack" title="Slack delivery" hint="Where nudges are sent from.">
         <div className="mb-3 flex rounded-md border border-line bg-canvas/60 p-0.5 text-xs w-fit">
           {(["server", "bot", "webhook"] as const).map((m) => (
             <button key={m} onClick={() => update((c) => ({ slack: { ...c.slack, mode: m } }))}

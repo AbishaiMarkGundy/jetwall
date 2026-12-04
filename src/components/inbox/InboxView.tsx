@@ -19,6 +19,8 @@ import { ConnectGate, GitHubErrors } from "../ConnectGate";
 import { useOpenNudge } from "../NudgeCenter";
 import { PerspectivePicker, RepoPicker } from "../ui/Pickers";
 import { Button, EmptyState, Kbd } from "../ui/primitives";
+import { SetupBanner } from "./SetupBanner";
+import { detectStacks } from "@/lib/stacks";
 import { useToast } from "../ui/Toast";
 import { PRDrawer } from "./PRDrawer";
 import { PRRow } from "./PRRow";
@@ -97,6 +99,8 @@ export function InboxView() {
       now,
     });
   }, [pulls.data, perspective, config.sections, config.hiddenRepos, config.sla.staleAfterHours, search, now]);
+
+  const stacks = useMemo(() => detectStacks(pulls.data?.pulls ?? []), [pulls.data]);
 
   // Flat, ordered list of visible rows for j/k (a PR may appear in several sections).
   const flat = useMemo(
@@ -294,14 +298,16 @@ export function InboxView() {
             </div>
           )}
 
+          {!team && <SetupBanner />}
+
           {pulls.isLoading && ready && <div className="panel h-40 animate-pulse" />}
 
           {ready && results && perspective &&
             results.map(({ section, prs }) => (
               <section key={section.id} id={`section-${section.id}`} className="panel scroll-mt-4 overflow-hidden">
                 <div className="flex items-center gap-2 px-3 py-2.5">
-                  <button onClick={() => toggleSection(section.id)} className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-expanded={!section.collapsed}>
-                    {section.collapsed ? <ChevronRight className="size-4 text-mute" /> : <ChevronDown className="size-4 text-mute" />}
+                  <button onClick={() => toggleSection(section.id)} className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-expanded={!section.collapsed && prs.length > 0}>
+                    {section.collapsed || !prs.length ? <ChevronRight className="size-4 text-mute" /> : <ChevronDown className="size-4 text-mute" />}
                     <span className="truncate text-[14px] font-medium">{sectionLabel(section.name, perspective)}</span>
                     <span className={cx("font-mono text-[13px] tabular-nums", prs.length ? "text-wall" : "text-mute")}>{prs.length}</span>
                   </button>
@@ -331,10 +337,9 @@ export function InboxView() {
                     <Settings2 className="size-4" />
                   </button>
                 </div>
-                {!section.collapsed && (
+                {!section.collapsed && prs.length > 0 && (
                   <div className="border-t border-line/70">
-                    {prs.length ? (
-                      prs.map((pr) => {
+                    {prs.map((pr) => {
                         const key = rowKey(section.id, pr.id);
                         return (
                           <div key={key} data-row={key}>
@@ -350,13 +355,11 @@ export function InboxView() {
                               onOpen={() => setDrawerId(pr.id)}
                               onNudge={() => nudge(pr)}
                               onLand={() => land(pr)}
+                              stack={stacks.get(pr.id)}
                             />
                           </div>
                         );
-                      })
-                    ) : (
-                      <div className="px-4 py-3 text-xs text-mute">Nothing here. Clear lane.</div>
-                    )}
+                      })}
                   </div>
                 )}
               </section>

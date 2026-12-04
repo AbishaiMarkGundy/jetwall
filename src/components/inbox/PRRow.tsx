@@ -1,10 +1,11 @@
 "use client";
 
-import { BellRing, GitBranch, MessageSquareWarning, MessagesSquare, Rocket, ShieldAlert } from "lucide-react";
+import { BellRing, GitBranch, Layers, MessageSquareWarning, MessagesSquare, Rocket, ShieldAlert } from "lucide-react";
 import { memo } from "react";
 import { ageShort, cx } from "@/lib/format";
 import type { TriageSection } from "@/lib/triage";
 import { authorRepliedThreads, isCiFailing, isStale, unaddressedThreads } from "@/lib/triage";
+import type { StackInfo } from "@/lib/stacks";
 import type { PullRequest } from "@/lib/types";
 import { Avatar, Button, CiIcon, DiffStat, Pill, Tip } from "../ui/primitives";
 
@@ -40,9 +41,10 @@ interface Props {
   onOpen: () => void;
   onNudge: () => void;
   onLand: () => void;
+  stack?: StackInfo;
 }
 
-export const PRRow = memo(function PRRow({ pr, section, selected, staleHours, canNudge, landAction, landing, onSelect, onOpen, onNudge, onLand }: Props) {
+export const PRRow = memo(function PRRow({ pr, section, selected, staleHours, canNudge, landAction, landing, onSelect, onOpen, onNudge, onLand, stack }: Props) {
   const glow = rowGlow(pr, section, staleHours);
   const unaddressed = unaddressedThreads(pr).length;
   const replied = authorRepliedThreads(pr).length;
@@ -97,6 +99,11 @@ export const PRRow = memo(function PRRow({ pr, section, selected, staleHours, ca
               {pr.title}
             </a>
             <span className="shrink-0 font-mono text-[11px] text-mute">#{pr.number}</span>
+            {stack && (
+              <Tip label={stack.parent ? `Stacked on #${stack.parent}` : `Bottom of a ${stack.size}-PR stack`}>
+                <span><Pill tone="cyan"><Layers className="size-3" />{stack.position}/{stack.size}</Pill></span>
+              </Tip>
+            )}
             {pr.isDraft && <Pill>draft</Pill>}
             {pr.mergedAt && <Pill tone="emerald">merged {ageShort(pr.mergedAt)} ago</Pill>}
             {pr.mergeable === "CONFLICTING" && <Pill tone="red">conflicts</Pill>}
