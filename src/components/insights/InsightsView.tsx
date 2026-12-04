@@ -1,9 +1,13 @@
 "use client";
 
 import { Clock, GitMerge, Hourglass, Ruler, TrainFront, Trophy } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useHistory } from "@/hooks/useGitHubData";
+import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
+import { DEFAULT_RANGE, parseRange } from "@/lib/timeRange";
+import { PerspectivePicker } from "../ui/Pickers";
+import { TimeRangePicker } from "../ui/TimeRangePicker";
 import { computeInsights, type InsightsReport } from "@/lib/analytics";
 import { cx, hoursLabel } from "@/lib/format";
 import { ConnectGate, GitHubErrors } from "../ConnectGate";
@@ -14,12 +18,10 @@ import { Avatar, EmptyState } from "../ui/primitives";
 // (all-pairs CVD + normal-vision separation, contrast): see globals.css.
 const C = { cyan: "var(--color-chart-1)", amber: "var(--color-chart-2)", emerald: "var(--color-chart-3)" };
 const AXIS = { stroke: "var(--color-line)", tick: { fill: "var(--color-mute)", fontSize: 11, fontFamily: "var(--font-mono)" } };
-const RANGES = [7, 14, 30] as const;
 
 function Kpi({ icon, label, value, sub, tone }: { icon: ReactNode; label: string; value: string; sub?: string; tone: "cyan" | "amber" | "emerald" }) {
   return (
     <div className="panel relative overflow-hidden p-4">
-      <div className={cx("absolute inset-x-0 top-0 h-px", { cyan: "bg-wall glow-wall", amber: "bg-clu glow-clu", emerald: "bg-iso glow-iso" }[tone])} />
       <div className="flex items-center gap-2 text-[11px] tracking-wider text-sub/60 uppercase">
         <span className={{ cyan: "text-wall", amber: "text-clu", emerald: "text-iso" }[tone]}>{icon}</span>
         {label}
@@ -111,9 +113,28 @@ function Bottlenecks({ b }: { b: InsightsReport["bottlenecks"] }) {
 }
 
 export function InsightsView() {
-  const [days, setDays] = useState<(typeof RANGES)[number]>(14);
-  const history = useHistory(days);
-  const report = useMemo(() => (history.data ? computeInsights(history.data.merged, days) : null), [history.data, days]);
+  const { teams, prefs, setPref, hydrated } = useWorkspaceConfig();
+  // Clock ticks once a minute so live ranges ("Past 3 Weeks") stay current.
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    setNow(Date.now()); // eslint-disable-line react-hooks/set-state-in-effect
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  const expr = prefs.insightsRange ?? DEFAULT_RANGE;
+  const range = useMemo(() => (now ? (parseRange(expr, now) ?? parseRange(DEFAULT_RANGE, now)) : null), [expr, now]);
+  const scope = prefs.insightsTeam && teams.some((t) => `team:${t.id}` === prefs.insightsTeam) ? prefs.insightsTeam : "me";
+  const team = scope.startsWith("team:") ? teams.find((t) => `team:${t.id}` === scope) ?? null : null;
+  const history = useHistory(hydrated && range ? { from: range.from, to: range.to } : null);
+  const report = useMemo(() => {
+    if (!history.data || !range) return null;
+    if (!team) return computeInsights(history.data.merged, range);
+    // Team view: PRs the team authored; leaderboard limited to team members.
+    const members = new Set(team.members.map((m) => m.toLowerCase()));
+    const r = computeInsights(history.data.merged.filter((p) => members.has(p.author.toLowerCase())), range);
+    return { ...r, leaderboard: r.leaderboard.filter((row) => members.has(row.login.toLowerCase())) };
+  }, [history.data, range, team]);
+  const days = range ? Math.max(1, Math.round((range.to - range.from) / 86_400_000)) : 0;
   const maxReviews = Math.max(1, ...(report?.leaderboard.map((r) => r.reviewsGiven) ?? [1]));
 
   return (
@@ -121,17 +142,13 @@ export function InsightsView() {
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">
-            <span className="text-glow-wall text-wall">Team</span> Insights
+            Team Insights
           </h1>
           <p className="text-xs text-sub/60">Computed live from GitHub merge history. Nothing is stored.</p>
         </div>
-        <div className="ml-auto flex rounded-md border border-line bg-panel/70 p-0.5 font-mono text-xs" role="radiogroup" aria-label="Time range">
-          {RANGES.map((r) => (
-            <button key={r} role="radio" aria-checked={days === r} onClick={() => setDays(r)}
-              className={cx("h-7 rounded px-3 transition", days === r ? "bg-wall/15 text-wall ring-1 ring-inset ring-wall/30" : "text-sub/70 hover:text-ink")}>
-              {r}d
-            </button>
-          ))}
+        <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+          <PerspectivePicker value={scope} onChange={(v) => setPref("insightsTeam", v)} meLabel="Everyone" />
+          {range && <TimeRangePicker value={range} now={now} onChange={(e) => setPref("insightsRange", e)} />}
         </div>
       </div>
 
@@ -139,7 +156,7 @@ export function InsightsView() {
       <GitHubErrors errors={history.data?.errors} />
       {history.isLoading && <div className="grid gap-3 md:grid-cols-4">{[0, 1, 2, 3].map((i) => <div key={i} className="panel h-28 animate-pulse" />)}</div>}
 
-      {report && report.totalMerged === 0 && <EmptyState icon={<GitMerge className="size-6" />} title={`No merged PRs in the last ${days} days`} />}
+      {report && report.totalMerged === 0 && <EmptyState icon={<GitMerge className="size-6" />} title={`No merged PRs ${team ? `by ${team.name} ` : ""}in ${range?.label.toLowerCase() ?? "this range"}`} />}
 
       {report && report.totalMerged > 0 && (
         <div className={cx("space-y-4 transition-opacity", history.isFetching && "opacity-60")}>

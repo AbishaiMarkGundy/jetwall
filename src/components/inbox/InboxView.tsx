@@ -55,8 +55,10 @@ export function InboxView() {
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const view = params.get("view") ?? "me";
-  const { config, update, teams, hydrated } = useWorkspaceConfig();
+  const { config, update, teams, hydrated, prefs, setPref } = useWorkspaceConfig();
+  // URL wins (shareable links); otherwise the user's last choice, remembered per GitHub login.
+  const wanted = params.get("view") ?? prefs.inboxView ?? "me";
+  const view = wanted === "me" || teams.some((t) => `team:${t.id}` === wanted) ? wanted : "me";
   const repos = useScopedRepos();
   const pulls = usePulls();
   const queues = useQueues();
@@ -178,6 +180,7 @@ export function InboxView() {
     const p = new URLSearchParams(params);
     p.set("view", v);
     router.replace(`${pathname}?${p}`);
+    setPref("inboxView", v);
     setSelectedKey(null);
   };
 
@@ -199,7 +202,7 @@ export function InboxView() {
           <PanelLeft className="size-4" />
         </button>
         <h1 className="text-lg font-semibold tracking-tight">
-          <span className="text-glow-wall text-wall">{team ? team.name : "Inbox"}</span>
+          <span className="text-wall">{team ? team.name : "Inbox"}</span>
           {team && <span className="text-sub/70"> · team inbox</span>}
         </h1>
         <PerspectivePicker value={view} onChange={setView} />
@@ -216,7 +219,7 @@ export function InboxView() {
               }
             }}
             placeholder="Filter… title, @author, repo:api, is:failing"
-            className="h-8 w-full rounded-md border border-line bg-panel/70 pr-10 pl-8 text-xs text-ink placeholder:text-mute focus:border-wall/60 focus:shadow-glow-wall focus:outline-none"
+            className="h-8 w-full rounded-md border border-line bg-panel/70 pr-10 pl-8 text-xs text-ink placeholder:text-mute focus:border-wall/60 focus:outline-none"
           />
           {search ? (
             <button onClick={() => setSearch("")} className="absolute right-2 text-mute hover:text-ink" aria-label="Clear filter"><X className="size-3.5" /></button>
@@ -280,7 +283,7 @@ export function InboxView() {
                 <svg viewBox="0 0 36 36" className="size-10 -rotate-90">
                   <circle cx="18" cy="18" r="15" fill="none" stroke="var(--color-line)" strokeWidth="3" />
                   <circle cx="18" cy="18" r="15" fill="none" stroke="var(--color-wall)" strokeWidth="3" strokeLinecap="round"
-                    strokeDasharray={`${sprintProgress(sprint, now).fraction * 94.2} 94.2`} className="glow-svg" />
+                    strokeDasharray={`${sprintProgress(sprint, now).fraction * 94.2} 94.2`} />
                 </svg>
               </div>
               <div className="min-w-0 flex-1">
@@ -318,7 +321,7 @@ export function InboxView() {
                       </button>
                     </DropdownMenu.Trigger>
                     <DropdownMenu.Portal>
-                      <DropdownMenu.Content align="end" sideOffset={4} className="panel z-50 min-w-48 p-1 text-xs shadow-glow-wall">
+                      <DropdownMenu.Content align="end" sideOffset={4} className="panel z-50 min-w-48 p-1 text-xs elev-1">
                         <DropdownMenu.RadioGroup
                           value={section.sort}
                           onValueChange={(v) => setSections((ss) => ss.map((s) => (s.id === section.id ? { ...s, sort: v as InboxSection["sort"] } : s)))}
@@ -338,7 +341,7 @@ export function InboxView() {
                   </button>
                 </div>
                 {!section.collapsed && prs.length > 0 && (
-                  <div className="border-t border-line/70">
+                  <div className="@container border-t border-line/70">
                     {prs.map((pr) => {
                         const key = rowKey(section.id, pr.id);
                         return (

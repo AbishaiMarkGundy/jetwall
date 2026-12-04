@@ -225,7 +225,7 @@ let state: DemoState | null = null;
 
 function init(now = Date.now()): DemoState {
   seq = 0;
-  return { pulls: specs().map((s) => build(s, now)), merged: generateHistory(now) };
+  return { pulls: specs().map((s) => build(s, now)), merged: generateHistory(now, 90) };
 }
 
 function store(): DemoState {
@@ -304,9 +304,12 @@ export function demoQueues(repos?: string[]): Promise<QueuesPayload> {
   return delay({ queues, errors: [] });
 }
 
-export function demoHistory(days: number, repos?: string[]) {
-  const since = Date.now() - days * 86_400_000;
-  const merged = store().merged.filter((m) => Date.parse(m.mergedAt) >= since && (!repos?.length || repos.includes(m.repo)));
+export function demoHistory(range: number | { from: number; to: number }, repos?: string[]) {
+  const { from, to } = typeof range === "number" ? { from: Date.now() - range * 86_400_000, to: Date.now() } : range;
+  const merged = store().merged.filter((m) => {
+    const t = Date.parse(m.mergedAt);
+    return t >= from && t <= to && (!repos?.length || repos.includes(m.repo));
+  });
   return delay({ merged, errors: [] as string[] }, 350);
 }
 

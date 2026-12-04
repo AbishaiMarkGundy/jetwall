@@ -88,9 +88,13 @@ export interface InsightsReport {
   cycleTrend: { day: string; medianHours: number; merged: number }[];
 }
 
-export function computeInsights(merged: MergedPullRequest[], days: number, now = Date.now()): InsightsReport {
-  const since = now - days * 86_400_000;
-  const prs = merged.filter((p) => Date.parse(p.mergedAt) >= since);
+export function computeInsights(merged: MergedPullRequest[], range: number | { from: number; to: number }, now = Date.now()): InsightsReport {
+  const { from: since, to } = typeof range === "number" ? { from: now - range * 86_400_000, to: now } : range;
+  now = to;
+  const prs = merged.filter((p) => {
+    const t = Date.parse(p.mergedAt);
+    return t >= since && t <= to;
+  });
 
   const firstReview = prs.flatMap((p) => {
     const f = firstReviewAt(p);

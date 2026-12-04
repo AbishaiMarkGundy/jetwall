@@ -36,14 +36,24 @@ const SHORTCUTS: [string, string][] = [
   ["?", "This help"],
 ];
 
+/** Identity disc: rim, segmented light track, inner ring and hub. Flat, theme-colored. */
+export function DiscLogo({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 32 32" className={className} aria-hidden>
+      <circle cx="16" cy="16" r="14.25" fill="var(--color-panel-2)" stroke="var(--color-wall)" strokeWidth="1.5" />
+      {/* segmented light track */}
+      <circle cx="16" cy="16" r="11.5" fill="none" stroke="var(--color-wall)" strokeWidth="2.25" strokeDasharray="11.04 3.41" transform="rotate(-80 16 16)" strokeLinecap="butt" />
+      <circle cx="16" cy="16" r="8" fill="var(--color-canvas)" stroke="var(--color-wall)" strokeOpacity="0.55" strokeWidth="1" />
+      <circle cx="16" cy="16" r="4.25" fill="none" stroke="var(--color-wall)" strokeWidth="1.5" />
+      <circle cx="16" cy="16" r="1.75" fill="var(--color-ink)" />
+    </svg>
+  );
+}
+
 function Logo() {
   return (
     <Link href="/inbox" className="group flex flex-col items-center gap-1 py-1" aria-label="jetwall home">
-      <svg viewBox="0 0 32 32" className="glow-svg size-8">
-        <path d="M5 26 L5 9 L16 4 L27 9 L27 26" fill="none" stroke="var(--color-wall)" strokeWidth="2" />
-        <path d="M10 26 V14 M16 26 V10 M22 26 V14" stroke="var(--color-wall)" strokeWidth="2" strokeLinecap="round" />
-        <path d="M3 27 H29" stroke="var(--color-clu)" strokeWidth="2" strokeLinecap="round" />
-      </svg>
+      <DiscLogo className="size-9 transition-transform duration-500 group-hover:rotate-90" />
     </Link>
   );
 }
@@ -85,7 +95,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                     active ? "font-semibold text-ink [[data-theme=grid]_&]:bg-wall/10 [[data-theme=grid]_&]:text-wall" : "text-mute hover:text-ink",
                   )}
                 >
-                  {active && <span className="absolute top-1.5 bottom-1.5 -left-2 hidden w-0.5 rounded bg-wall glow-wall [[data-theme=grid]_&]:block" />}
                   <span className={cx("flex h-7 w-12 items-center justify-center rounded-full transition", active && "bg-wall/20 [[data-theme=grid]_&]:bg-transparent")}>
                     <Icon className="size-[18px]" />
                   </span>
@@ -129,10 +138,10 @@ export function AppShell({ children }: { children: ReactNode }) {
               </button>
             </div>
           )}
-          <main className="flex-1 px-5 pt-4 pb-14">{children}</main>
+          <main className="min-w-0 flex-1 px-3 pt-4 pb-14 sm:px-5">{children}</main>
           <footer className="fixed right-0 bottom-0 left-16 z-30 flex h-7 items-center gap-4 border-t border-line bg-canvas/90 px-5 font-mono text-[10.5px] text-mute backdrop-blur">
             <span className="flex items-center gap-1.5">
-              <span className={cx("size-1.5 rounded-full", config.demoMode ? "bg-clu" : me.data?.tokenSource ? "bg-iso glow-iso" : "bg-fail")} />
+              <span className={cx("size-1.5 rounded-full", config.demoMode ? "bg-clu" : me.data?.tokenSource ? "bg-iso" : "bg-fail")} />
               {config.demoMode ? "demo grid" : me.data?.tokenSource === "session" ? `github:${me.data.login ?? "oauth"}` : me.data?.tokenSource === "env" ? "github:GITHUB_TOKEN" : "github:disconnected"}
             </span>
             <span className="hidden gap-3 md:flex">
@@ -154,7 +163,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Dialog.Root open={help} onOpenChange={setHelp}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim" />
-          <Dialog.Content className="panel fixed top-1/2 left-1/2 z-50 w-[min(420px,92vw)] -translate-x-1/2 -translate-y-1/2 p-4 shadow-glow-wall" aria-describedby={undefined}>
+          <Dialog.Content className="panel fixed top-1/2 left-1/2 z-50 w-[min(420px,92vw)] -translate-x-1/2 -translate-y-1/2 p-4 elev-1" aria-describedby={undefined}>
             <Dialog.Title className="mb-3 text-sm font-semibold text-wall">Keyboard shortcuts</Dialog.Title>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs">
               {SHORTCUTS.map(([k, d]) => (

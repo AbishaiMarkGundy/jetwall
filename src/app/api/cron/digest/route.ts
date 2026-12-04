@@ -17,7 +17,7 @@ async function handle(req: Request) {
   if (!token) return Response.json({ error: "No GitHub token: set GITHUB_TOKEN" }, { status: 500 });
 
   const body = req.method === "POST" ? await req.json().catch(() => null) : null;
-  const config = cronWorkspace(body);
+  const config = await cronWorkspace(body);
   if (!config) return Response.json({ error: "No workspace configured (body.config, JETWALL_CONFIG or JETWALL_REPOS)" }, { status: 400 });
   const teams = config.teams.filter((t) => t.notify.digest);
   if (!teams.length) return Response.json({ dryRun, runs: [], note: "No teams with digests enabled" });

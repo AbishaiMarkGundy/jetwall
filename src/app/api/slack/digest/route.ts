@@ -2,6 +2,7 @@
 // server-side from live GitHub data with the caller's workspace config.
 import { parseConfig } from "@/lib/config";
 import { runDigests } from "@/lib/server/digests";
+import { registryTeams } from "@/lib/server/registry";
 import { resolveGitHubToken, unauthorized } from "@/lib/server/token";
 
 export async function POST(req: Request) {
@@ -9,7 +10,8 @@ export async function POST(req: Request) {
   if (!token) return unauthorized();
   const body = await req.json().catch(() => null);
   const config = parseConfig({ ...(body?.config ?? {}), demoMode: false });
-  const team = config.teams.find((t) => t.id === body?.teamId);
+  // Shared teams (with their server-held webhooks) win over the browser copy.
+  const team = ((await registryTeams()) ?? config.teams).find((t) => t.id === body?.teamId) ?? config.teams.find((t) => t.id === body?.teamId);
   if (!team) return Response.json({ error: "Unknown team" }, { status: 400 });
   const dryRun = !!body?.dryRun;
   if (!dryRun && config.slack.mode === "server" && !team.slackWebhookUrl && process.env.NODE_ENV === "production" && source !== "session") {

@@ -65,7 +65,7 @@ export function SetupBanner() {
         <svg viewBox="0 0 36 36" className="size-10 -rotate-90" aria-hidden>
           <circle cx="18" cy="18" r="15" fill="none" stroke="var(--color-line)" strokeWidth="3" />
           <circle cx="18" cy="18" r="15" fill="none" stroke="var(--color-wall)" strokeWidth="3" strokeLinecap="round"
-            strokeDasharray={`${Math.max(doneCount / steps.length, 0.04) * C} ${C}`} className="glow-svg" />
+            strokeDasharray={`${Math.max(doneCount / steps.length, 0.04) * C} ${C}`} />
         </svg>
         <span className="absolute inset-0 flex items-center justify-center font-mono text-[10px] text-sub">{doneCount}/{steps.length}</span>
       </div>

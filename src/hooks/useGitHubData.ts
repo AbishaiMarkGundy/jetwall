@@ -76,13 +76,19 @@ export function useTeamMembersImport() {
   });
 }
 
-export function useHistory(days: number) {
+/** Merged-PR history for "past N days" or an exact { from, to } window (ms). */
+export function useHistory(range: number | { from: number; to: number } | null) {
   const { config, hydrated } = useWorkspaceConfig();
   const repos = useScopedRepos();
+  // Round to the minute so live ranges don't refetch on every render.
+  const key = range === null ? null : typeof range === "number" ? range : [Math.floor(range.from / 60_000), Math.floor(range.to / 60_000)];
   return useQuery<HistoryPayload>({
-    queryKey: ["history", config.demoMode, repos, days],
-    queryFn: () => (config.demoMode ? demoHistory(days, repos) : post("/api/github/history", { repos, days })),
-    enabled: hydrated && repos.length > 0,
+    queryKey: ["history", config.demoMode, repos, key],
+    queryFn: () =>
+      config.demoMode
+        ? demoHistory(range!, repos)
+        : post("/api/github/history", typeof range === "number" ? { repos, days: range } : { repos, from: range!.from, to: range!.to }),
+    enabled: hydrated && repos.length > 0 && range !== null,
     staleTime: 60_000,
     retry: (n, err) => !(err instanceof ApiError && err.status === 401) && n < 1,
   });

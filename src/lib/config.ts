@@ -253,7 +253,7 @@ function parseSection(v: unknown, i: number): InboxSection | null {
   };
 }
 
-function parseTeam(v: unknown, i: number): Team | null {
+export function parseTeam(v: unknown, i = 0): Team | null {
   const o = obj(v);
   const name = str(o.name, 60);
   if (!name) return null;

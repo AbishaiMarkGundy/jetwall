@@ -59,7 +59,7 @@ export function SectionEditor({
         <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="panel fixed top-[8vh] left-1/2 z-50 max-h-[84vh] w-[min(620px,94vw)] -translate-x-1/2 overflow-y-auto p-0 shadow-glow-wall focus:outline-none"
+          className="panel fixed top-[8vh] left-1/2 z-50 max-h-[84vh] w-[min(620px,94vw)] -translate-x-1/2 overflow-y-auto p-0 elev-1 focus:outline-none"
         >
           {section && <EditorBody key={section.id} initial={section} repos={repos} onSave={onSave} onDelete={onDelete} onClose={onClose} />}
         </Dialog.Content>

@@ -152,7 +152,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim" />
         <Dialog.Content
-          className="panel fixed top-[14vh] left-1/2 z-50 w-[min(640px,94vw)] -translate-x-1/2 overflow-hidden p-0 shadow-glow-wall focus:outline-none"
+          className="panel fixed top-[14vh] left-1/2 z-50 w-[min(640px,94vw)] -translate-x-1/2 overflow-hidden p-0 elev-1 focus:outline-none"
           aria-describedby={undefined}
         >
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>

@@ -26,7 +26,7 @@ export function RepoPicker() {
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content align="end" sideOffset={6} className="panel z-50 max-h-[60vh] min-w-64 overflow-y-auto p-1 text-xs shadow-glow-wall">
+        <DropdownMenu.Content align="end" sideOffset={6} className="panel z-50 max-h-[60vh] min-w-64 overflow-y-auto p-1 text-xs elev-1">
           <div className="flex gap-3 px-2 py-1.5 text-[11px]">
             <button className="text-wall hover:underline" onClick={() => update({ hiddenRepos: [] })}>Select all</button>
             <button className="text-sub/70 hover:underline" onClick={() => update({ hiddenRepos: [...repos] })}>Clear</button>
@@ -48,24 +48,24 @@ export function RepoPicker() {
 }
 
 /** "Viewing as: You / <Team>" switcher. `value` is "me" or "team:<id>". */
-export function PerspectivePicker({ value, onChange, allowMe = true }: { value: string; onChange: (v: string) => void; allowMe?: boolean }) {
+export function PerspectivePicker({ value, onChange, allowMe = true, meLabel = "You" }: { value: string; onChange: (v: string) => void; allowMe?: boolean; meLabel?: string }) {
   const { teams } = useWorkspaceConfig();
   const current = value.startsWith("team:") ? teams.find((t) => `team:${t.id}` === value) : null;
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <button className="flex h-8 items-center gap-2 rounded-md border border-wall/40 bg-wall/[0.06] px-3 text-xs text-wall hover:shadow-glow-wall">
+        <button className="flex h-8 max-w-full items-center gap-2 rounded-full border border-line bg-panel px-3 text-xs text-ink hover:bg-panel-2">
           {current ? <Users className="size-3.5" /> : <User className="size-3.5" />}
-          <span className="text-sub/70">Viewing as</span>
-          <span className="font-semibold">{current?.name ?? (allowMe ? "You" : "Select a team")}</span>
+          <span className="hidden text-mute sm:inline">Viewing as</span>
+          <span className="font-semibold">{current?.name ?? (allowMe ? meLabel : "Select a team")}</span>
           <ChevronDown className="size-3" />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content sideOffset={6} className="panel z-50 min-w-56 p-1 text-xs shadow-glow-wall">
+        <DropdownMenu.Content sideOffset={6} className="panel elev-1 z-50 min-w-56 p-1 text-xs">
           {allowMe && (
             <DropdownMenu.Item onSelect={() => onChange("me")} className={item}>
-              <User className="size-3.5" /> You
+              <User className="size-3.5" /> {meLabel}
               {value === "me" && <Check className="ml-auto size-3.5" />}
             </DropdownMenu.Item>
           )}

@@ -146,7 +146,7 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
       <Dialog.Root open={!!nudge} onOpenChange={(o) => !o && setNudge(null)}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim" />
-          <Dialog.Content className="panel fixed top-[12vh] left-1/2 z-50 w-[min(600px,94vw)] -translate-x-1/2 p-0 shadow-glow-wall focus:outline-none">
+          <Dialog.Content className="panel fixed top-[12vh] left-1/2 z-50 w-[min(600px,94vw)] -translate-x-1/2 p-0 elev-1 focus:outline-none">
             {nudge && preview && (
               <>
                 <div className="flex items-center gap-2 border-b border-line px-4 py-3">

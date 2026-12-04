@@ -104,9 +104,9 @@ export function Button({
 }: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: "ghost" | "cyan" | "amber" | "emerald" | "danger"; size?: "xs" | "sm" }) {
   const tones = {
     ghost: "border-line text-sub hover:border-wall/50 hover:text-ink",
-    cyan: "border-wall/50 text-wall hover:bg-wall/10 hover:shadow-glow-wall",
-    amber: "border-clu/50 text-clu hover:bg-clu/10 hover:shadow-glow-clu",
-    emerald: "border-iso/50 text-iso hover:bg-iso/10 hover:shadow-glow-iso",
+    cyan: "border-wall/50 text-wall hover:bg-wall/10",
+    amber: "border-clu/50 text-clu hover:bg-clu/10",
+    emerald: "border-iso/50 text-iso hover:bg-iso/10",
     danger: "border-fail/50 text-fail hover:bg-fail/10",
   };
   return (

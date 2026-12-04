@@ -113,10 +113,11 @@ export async function fetchRepoMergeQueues(client: GitHubClient, repos: RepoSlug
 export async function fetchMergedHistory(
   client: GitHubClient,
   repos: RepoSlug[],
-  days: number,
+  range: number | { from: number; to: number },
   maxPages = 4,
 ): Promise<HistoryPayload> {
-  const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+  const { from, to } = typeof range === "number" ? { from: Date.now() - range * 86_400_000, to: Date.now() } : range;
+  const iso = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
   const errors: string[] = [];
   const merged: MergedPullRequest[] = [];
   // One search per repo keeps each result set under GitHub's 1000-hit cap.
@@ -125,7 +126,7 @@ export async function fetchMergedHistory(
       let after: string | null = null;
       for (let page = 0; page < maxPages; page++) {
         const { data, errors: errs } = await partial(client, MERGED_HISTORY_QUERY, {
-          q: `repo:${repo} is:pr is:merged merged:>=${since}`,
+          q: `repo:${repo} is:pr is:merged merged:${iso(from)}..${iso(to)}`,
           after,
         });
         errors.push(...errs.map((e) => `${repo}: ${e}`));
@@ -141,7 +142,7 @@ export async function fetchMergedHistory(
     }),
   );
   merged.sort((a, b) => a.mergedAt.localeCompare(b.mergedAt));
-  return { merged, errors };
+  return { merged: merged.filter((m) => { const t = Date.parse(m.mergedAt); return t >= from && t <= to; }), errors };
 }
 
 export type QueueAction = "enqueue" | "dequeue" | "merge" | "ready_for_review" | "convert_to_draft";

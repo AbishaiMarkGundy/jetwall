@@ -30,7 +30,7 @@ async function handle(req: Request) {
   if (!token) return Response.json({ error: "No GitHub token: set GITHUB_TOKEN" }, { status: 500 });
 
   const body = req.method === "POST" ? await req.json().catch(() => null) : null;
-  const config = cronWorkspace(body);
+  const config = await cronWorkspace(body);
   const repos = parseRepos(config?.repos ?? []);
   if (!config || !repos.length) {
     return Response.json({ error: "No repositories configured (body.config.repos, JETWALL_CONFIG or JETWALL_REPOS)" }, { status: 400 });

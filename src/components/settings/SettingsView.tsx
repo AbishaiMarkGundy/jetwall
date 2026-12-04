@@ -92,7 +92,7 @@ export function SettingsView() {
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <div>
-        <h1 className="text-lg font-semibold tracking-tight"><span className="text-glow-wall text-wall">Workspace</span> Settings</h1>
+        <h1 className="text-lg font-semibold tracking-tight"><span className="text-wall">Workspace</span> Settings</h1>
         <p className="text-xs text-sub/60">Stored in this browser&apos;s localStorage. No database. Export the JSON to share with your team or feed the cron job.</p>
       </div>
 
@@ -104,7 +104,7 @@ export function SettingsView() {
         <label className="flex cursor-pointer items-center gap-3 text-xs">
           <button role="switch" aria-checked={config.demoMode} onClick={() => update({ demoMode: !config.demoMode })}
             className={cx("relative h-5 w-9 rounded-full border transition", config.demoMode ? "border-clu bg-clu/30" : "border-line bg-canvas")}>
-            <span className={cx("absolute top-0.5 size-3.5 rounded-full transition-all", config.demoMode ? "left-[18px] bg-clu glow-clu" : "left-0.5 bg-mute")} />
+            <span className={cx("absolute top-0.5 size-3.5 rounded-full transition-all", config.demoMode ? "left-[18px] bg-clu" : "left-0.5 bg-mute")} />
           </button>
           <FlaskConical className="size-3.5 text-clu" />
           {config.demoMode ? "On: showing demo data" : "Off: reading live from GitHub"}

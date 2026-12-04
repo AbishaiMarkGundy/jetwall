@@ -33,9 +33,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               key={t.id}
               className={cx(
                 "panel pointer-events-auto flex gap-2.5 p-3 text-xs",
-                t.tone === "ok" && "shadow-glow-iso",
-                t.tone === "warn" && "shadow-glow-clu",
-                t.tone === "info" && "shadow-glow-wall",
+                t.tone === "ok" && "elev-1",
+                t.tone === "warn" && "elev-1",
+                t.tone === "info" && "elev-1",
               )}
             >
               <Icon className={cx("mt-0.5 size-4 shrink-0", t.tone === "ok" ? "text-iso" : t.tone === "warn" ? "text-clu" : "text-wall")} />

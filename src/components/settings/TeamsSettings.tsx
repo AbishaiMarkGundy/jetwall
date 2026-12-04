@@ -1,14 +1,15 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { ChevronDown, ChevronRight, Copy, Download, Eye, Plus, Send, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, Download, ExternalLink, Eye, GitPullRequest, Plus, Save, Send, Trash2, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useHistory, usePulls, useTeamMembersImport } from "@/hooks/useGitHubData";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
 import { COLUMN_META } from "@/lib/board";
 import { BOARD_COLUMNS, newTeam, type Team, type TeamNotify } from "@/lib/config";
 import { buildDigestMessage, buildTeamDigest } from "@/lib/digest";
-import { cx } from "@/lib/format";
+import { ageShort, cx } from "@/lib/format";
+import { describeChange, type ProposalKind, type TeamRegistryPayload } from "@/lib/teamRegistry";
 import { fmtSprintRange, sprintAt } from "@/lib/sprint";
 import type { SlackMessage } from "@/lib/slack/blocks";
 import { BlockPreview } from "../NudgeCenter";
@@ -18,6 +19,8 @@ import { ListEditor } from "../ui/ListEditor";
 
 const input = "h-8 rounded-md border border-line bg-canvas/60 px-2.5 text-xs text-ink placeholder:text-mute focus:border-wall/60 focus:outline-none";
 const label = "mb-1.5 block text-[11px] font-semibold tracking-wider text-mute uppercase";
+
+const omit = <T,>(o: Record<string, T>, k: string) => Object.fromEntries(Object.entries(o).filter(([key]) => key !== k));
 
 const NOTIFY_LABEL: Record<keyof TeamNotify, string> = {
   digest: "Daily digest to the team channel",
@@ -29,7 +32,18 @@ const NOTIFY_LABEL: Record<keyof TeamNotify, string> = {
 };
 
 export function TeamsSettings() {
-  const { config, update, teams } = useWorkspaceConfig();
+  const { config, update, teams: savedTeams, registry, sharedTeams, refetchRegistry } = useWorkspaceConfig();
+  // Shared store: edits are drafts until saved (approvers) or proposed.
+  const [drafts, setDrafts] = useState<Record<string, Team>>({});
+  const [created, setCreated] = useState<Team[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const teams = useMemo(
+    () => [...created, ...savedTeams.map((t) => drafts[t.id] ?? t)],
+    [created, savedTeams, drafts],
+  );
+  const isNew = (id: string) => created.some((t) => t.id === id);
+  const dirty = (id: string) => isNew(id) || !!drafts[id];
   const [openId, setOpenId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [digest, setDigest] = useState<{ team: Team; msg: SlackMessage } | null>(null);
@@ -37,13 +51,54 @@ export function TeamsSettings() {
   const pulls = usePulls();
   const history = useHistory(30);
   const toast = useToast();
-  const usingDemoTeams = config.demoMode && !config.teams.length;
+  const usingDemoTeams = config.demoMode && !config.teams.length && !(sharedTeams && registry?.teams.length);
+  const canApply = sharedTeams && registry?.backend === "file" && !!registry?.canApprove;
+
+  const submit = async (kind: ProposalKind, team: Team, apply: boolean) => {
+    setBusy(team.id);
+    try {
+      const res = await fetch("/api/teams/proposals", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind, team, note, apply }),
+      });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error ?? `Failed (${res.status})`);
+      setCreated((c) => c.filter((t) => t.id !== team.id));
+      setDrafts((d) => omit(d, team.id));
+      setNote("");
+      refetchRegistry();
+      toast(apply
+        ? { tone: "ok", title: kind === "delete" ? `Deleted ${team.name}` : `Saved ${team.name}` }
+        : { tone: "ok", title: "Proposal sent", body: j.proposal?.url ? "Opened a pull request for review" : "An approver can accept it in Settings → Teams" });
+    } catch (e) {
+      toast({ tone: "warn", title: "Couldn't save the team", body: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
   // Clock read after mount (prerender-safe, render stays pure).
   const [now, setNow] = useState(0);
   useEffect(() => setNow(Date.now()), []); // eslint-disable-line react-hooks/set-state-in-effect
 
-  const setTeam = (id: string, patch: Partial<Team> | ((t: Team) => Partial<Team>)) =>
-    update((c) => ({ teams: c.teams.map((t) => (t.id === id ? { ...t, ...(typeof patch === "function" ? patch(t) : patch) } : t)) }));
+  const setTeam = (id: string, patch: Partial<Team> | ((t: Team) => Partial<Team>)) => {
+    const apply = (t: Team) => ({ ...t, ...(typeof patch === "function" ? patch(t) : patch) });
+    if (!sharedTeams) {
+      update((c) => ({ teams: c.teams.map((t) => (t.id === id ? apply(t) : t)) }));
+    } else if (isNew(id)) {
+      setCreated((c) => c.map((t) => (t.id === id ? apply(t) : t)));
+    } else {
+      const base = drafts[id] ?? savedTeams.find((t) => t.id === id);
+      if (base) setDrafts((d) => ({ ...d, [id]: apply(base) }));
+    }
+  };
+  const addTeam = (teamName: string) => {
+    const t = newTeam(teamName);
+    if (sharedTeams) setCreated((c) => [t, ...c]);
+    else update((c) => ({ teams: [...c.teams, t] }));
+    setOpenId(t.id);
+    setName("");
+  };
 
   const mention = useMemo(() => {
     return (login: string) => {
@@ -87,29 +142,26 @@ export function TeamsSettings() {
 
   return (
     <div className="space-y-3">
+      <StoreBanner registry={registry} />
+      {registry && registry.proposals.length > 0 && (
+        <Proposals registry={registry} teams={savedTeams} onDone={refetchRegistry} />
+      )}
       {usingDemoTeams && (
-        <div className="flex items-center gap-3 rounded-md border border-clu/40 bg-clu/5 px-3 py-2 text-xs text-clu">
+        <div className="flex flex-wrap items-center gap-3 rounded-shape border border-clu/40 bg-clu/5 px-3 py-2 text-xs text-clu">
           Showing the demo teams. Copy them to start customizing.
-          <Button tone="amber" size="xs" className="ml-auto" onClick={() => update({ teams })}><Copy className="size-3" /> Copy demo teams</Button>
+          <Button tone="amber" size="xs" className="ml-auto" onClick={() => {
+            if (sharedTeams) setCreated(savedTeams.map((t) => ({ ...t })));
+            else update({ teams: savedTeams });
+          }}><Copy className="size-3" /> Copy demo teams</Button>
         </div>
       )}
       {!usingDemoTeams && (
         <div className="flex gap-2">
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="New team name, e.g. Platform" className={cx(input, "flex-1")}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && name.trim()) {
-                const t = newTeam(name.trim());
-                update((c) => ({ teams: [...c.teams, t] }));
-                setOpenId(t.id);
-                setName("");
-              }
+              if (e.key === "Enter" && name.trim()) addTeam(name.trim());
             }} />
-          <Button tone="cyan" disabled={!name.trim()} onClick={() => {
-            const t = newTeam(name.trim());
-            update((c) => ({ teams: [...c.teams, t] }));
-            setOpenId(t.id);
-            setName("");
-          }}><Plus className="size-3.5" /> New team</Button>
+          <Button tone="cyan" disabled={!name.trim()} onClick={() => addTeam(name.trim())}><Plus className="size-3.5" /> New team</Button>
         </div>
       )}
 
@@ -117,13 +169,14 @@ export function TeamsSettings() {
         const open = openId === t.id;
         const sp = sprintAt(t.sprint, now || Date.parse(`${t.sprint.anchor}T00:00:00Z`));
         return (
-          <div key={t.id} className={cx("rounded-md border", open ? "border-wall/40" : "border-line")}>
+          <div key={t.id} className={cx("rounded-shape border", open ? "border-wall/40" : "border-line")}>
             <button onClick={() => setOpenId(open ? null : t.id)} className="flex w-full items-center gap-2 px-3 py-2.5 text-left">
               {open ? <ChevronDown className="size-4 text-mute" /> : <ChevronRight className="size-4 text-mute" />}
               <span className="text-[13px] font-semibold">{t.name}</span>
               <span className="font-mono text-[11px] text-mute">{t.members.length} members</span>
               {t.slackChannel && <Pill tone="cyan">{t.slackChannel}</Pill>}
-              <span className="ml-auto font-mono text-[11px] text-sub/60">{sp.name} · {fmtSprintRange(sp)}</span>
+              {sharedTeams && dirty(t.id) && <Pill tone="amber">{isNew(t.id) ? "new · not saved" : "edited"}</Pill>}
+              <span className="ml-auto hidden font-mono text-[11px] text-sub/60 sm:inline">{sp.name} · {fmtSprintRange(sp)}</span>
             </button>
             {open && (
               <fieldset disabled={usingDemoTeams} className="space-y-4 border-t border-line p-3 text-xs disabled:opacity-80">
@@ -202,14 +255,36 @@ export function TeamsSettings() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2 border-t border-line pt-3">
+                {sharedTeams && dirty(t.id) && (
+                  <div className="space-y-2 rounded-shape border border-wall/30 bg-wall/5 p-3">
+                    <label className={label}>Why this change? (shown to reviewers)</label>
+                    <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="e.g. Dana joined Platform this sprint" className={cx(input, "h-auto w-full py-1.5")} />
+                    <div className="flex flex-wrap gap-2">
+                      {canApply && (
+                        <Button tone="cyan" type="button" disabled={busy === t.id} onClick={() => void submit(isNew(t.id) ? "create" : "update", t, true)}>
+                          <Save className="size-3.5" /> Save
+                        </Button>
+                      )}
+                      <Button tone={canApply ? "ghost" : "cyan"} type="button" disabled={busy === t.id} onClick={() => void submit(isNew(t.id) ? "create" : "update", t, false)}>
+                        <GitPullRequest className="size-3.5" /> {registry?.backend === "github" ? "Propose (opens a PR)" : "Propose for review"}
+                      </Button>
+                      <Button type="button" onClick={() => {
+                        setCreated((c) => c.filter((x) => x.id !== t.id));
+                        setDrafts((d) => omit(d, t.id));
+                      }}><Undo2 className="size-3.5" /> Discard</Button>
+                    </div>
+                  </div>
+                )}
+                {!usingDemoTeams && <div className="flex flex-wrap gap-2 border-t border-line pt-3">
                   <Button tone="cyan" onClick={() => previewDigest(t)} type="button"><Eye className="size-3.5" /> Preview digest</Button>
-                  {!usingDemoTeams && (
-                    <Button tone="danger" className="ml-auto" type="button" onClick={() => {
-                      if (window.confirm(`Delete team ${t.name}?`)) update((c) => ({ teams: c.teams.filter((x) => x.id !== t.id) }));
-                    }}><Trash2 className="size-3.5" /> Delete team</Button>
+                  {!usingDemoTeams && !isNew(t.id) && (
+                    <Button tone="danger" className="ml-auto" type="button" disabled={busy === t.id} onClick={() => {
+                      if (!window.confirm(sharedTeams && !canApply ? `Propose deleting team ${t.name}?` : `Delete team ${t.name}?`)) return;
+                      if (sharedTeams) void submit("delete", savedTeams.find((x) => x.id === t.id) ?? t, canApply);
+                      else update((c) => ({ teams: c.teams.filter((x) => x.id !== t.id) }));
+                    }}><Trash2 className="size-3.5" /> {sharedTeams && !canApply ? "Propose deletion" : "Delete team"}</Button>
                   )}
-                </div>
+                </div>}
               </fieldset>
             )}
             {open && usingDemoTeams && (
@@ -224,7 +299,7 @@ export function TeamsSettings() {
       <Dialog.Root open={!!digest} onOpenChange={(o) => !o && setDigest(null)}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim" />
-          <Dialog.Content aria-describedby={undefined} className="panel fixed top-[6vh] left-1/2 z-50 max-h-[88vh] w-[min(640px,94vw)] -translate-x-1/2 overflow-y-auto p-0 shadow-glow-wall">
+          <Dialog.Content aria-describedby={undefined} className="panel fixed top-[6vh] left-1/2 z-50 max-h-[88vh] w-[min(640px,94vw)] -translate-x-1/2 overflow-y-auto p-0 elev-1">
             {digest && (
               <>
                 <div className="flex items-center gap-2 border-b border-line px-4 py-3">
@@ -275,6 +350,95 @@ function GithubTeamImport({ team, onMembers, onChange }: { team: Team; onMembers
           onError: (e) => toast({ tone: "warn", title: "Import failed", body: e.message }),
         });
       }}>{imp.isPending ? "…" : "Import"}</Button>
+    </div>
+  );
+}
+
+function StoreBanner({ registry }: { registry: TeamRegistryPayload | null }) {
+  if (!registry) return null;
+  if (registry.error) {
+    return <div className="rounded-shape border border-fail/40 bg-fail/5 px-3 py-2 text-xs text-fail">Team store unavailable ({registry.location}): {registry.error}</div>;
+  }
+  if (registry.backend === "none") {
+    return (
+      <div className="rounded-shape border border-line bg-panel-2/50 px-3 py-2 text-[11px] text-sub/80">
+        Teams are saved in this browser only. To share them and keep them across restarts, set <code className="font-mono">JETWALL_CONFIG_REPO</code> (a GitHub repo; changes become pull requests) or <code className="font-mono">JETWALL_DATA_DIR</code> (a persistent volume).
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-shape border border-line bg-panel-2/50 px-3 py-2 text-[11px] text-sub/80">
+      <span>
+        Shared with everyone on this instance · stored in{" "}
+        {registry.url ? <a href={registry.url} target="_blank" rel="noreferrer" className="font-mono text-wall hover:underline">{registry.location}</a> : <span className="font-mono text-ink">{registry.location}</span>}
+      </span>
+      <span className="ml-auto text-mute">
+        {registry.backend === "github" ? "Changes are proposed as pull requests and applied when merged." : registry.canApprove ? "You can save directly and approve proposals." : "Your changes are proposed for an approver to accept."}
+      </span>
+    </div>
+  );
+}
+
+function Proposals({ registry, teams, onDone }: { registry: TeamRegistryPayload; teams: Team[]; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [now, setNow] = useState(0);
+  useEffect(() => setNow(Date.now()), []); // eslint-disable-line react-hooks/set-state-in-effect
+  const decide = async (id: string, decision: "approve" | "reject") => {
+    setBusy(id);
+    try {
+      const res = await fetch(`/api/teams/proposals/${encodeURIComponent(id)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ decision }),
+      });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error ?? `Failed (${res.status})`);
+      toast({ tone: "ok", title: decision === "approve" ? "Proposal approved" : "Proposal rejected" });
+      onDone();
+    } catch (e) {
+      toast({ tone: "warn", title: "Couldn't update the proposal", body: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const github = registry.backend === "github";
+  return (
+    <div className="rounded-shape border border-clu/40">
+      <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-xs font-semibold text-ink">
+        <GitPullRequest className="size-3.5 text-clu" /> Pending team proposals
+        <span className="font-mono text-mute">{registry.proposals.length}</span>
+      </div>
+      <ul className="divide-y divide-line">
+        {registry.proposals.map((p) => (
+          <li key={p.id} className="flex flex-wrap items-start gap-3 px-3 py-2.5 text-xs">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Pill tone={p.kind === "delete" ? "red" : p.kind === "create" ? "emerald" : "cyan"}>{p.kind}</Pill>
+                <span className="font-semibold text-ink">{p.team.name}</span>
+                <span className="text-mute">by @{p.proposedBy}{now ? ` · ${ageShort(p.proposedAt)} ago` : ""}</span>
+              </div>
+              <ul className="mt-1 list-inside list-disc text-sub/80">
+                {describeChange(teams.find((t) => t.id === p.teamId), p.team, p.kind).map((line) => <li key={line}>{line}</li>)}
+              </ul>
+              {p.note && <p className="mt-1 text-sub/70 italic">“{p.note}”</p>}
+            </div>
+            <div className="flex shrink-0 gap-2">
+              {p.url && <a href={p.url} target="_blank" rel="noreferrer"><Button size="xs" type="button"><ExternalLink className="size-3" /> PR #{p.number}</Button></a>}
+              {(github || registry.canApprove) && (
+                <>
+                  <Button size="xs" tone="emerald" type="button" disabled={busy === p.id} onClick={() => void decide(p.id, "approve")}>
+                    <Check className="size-3" /> {github ? "Approve & merge" : "Approve"}
+                  </Button>
+                  <Button size="xs" tone="danger" type="button" disabled={busy === p.id} onClick={() => void decide(p.id, "reject")}>
+                    <X className="size-3" /> Reject
+                  </Button>
+                </>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

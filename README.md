@@ -54,7 +54,10 @@ jetwall starts in **Demo Mode**: two teams, three repos, a 4-PR merge train, a b
 Live GitHub merge queues are drawn as tracks converging into the default branch. You get each entry's position, its state (`QUEUED`, `AWAITING_CHECKS`, `MERGEABLE`, `UNMERGEABLE`, `LOCKED`), an ETA countdown, and the merge group. Actions are Enqueue, Dequeue, and Nudge-the-blocker. Repos without a native merge queue get a virtual **Ready to Land** lane.
 
 ### Team Insights · `/insights`
-Median time to first review, median time to merge, merge queue wait, throughput, PR size distribution, cycle-time trend, review-load leaderboard, and a bottleneck breakdown. Covers 7, 14, or 30 days.
+Median time to first review, median time to merge, merge queue wait, throughput, PR size distribution, cycle-time trend, review-load leaderboard, and a bottleneck breakdown.
+- **Viewing as** Everyone or a team (the team's authored PRs; leaderboard limited to its members).
+- **Time range** defaults to **Past 3 Weeks**. Click it for a Datadog-style picker: type `45m`, `12 hours`, `2 weeks`, `last month`, `yesterday`, `Dec 1 - Dec 2`, `12/1`, `since 12/1`, `Dec 2 12pm to now`, `1:00 pm - 7:00 pm` or unix timestamps; or pick a preset (1d … 3mo, Month to Date) or dates from a calendar. ◀ ▶ step the window. Up to 92 days.
+- Your last scope and range are remembered (per GitHub login), as are the inbox's **Viewing as** and the board's team.
 
 ### Slack
 - **Nudges.** Four types: Stale PR, Unaddressed Comments, Reviewer Follow-Up, and Merge Queue Blocker/Eviction.
@@ -95,7 +98,21 @@ All configuration lives in your browser (`localStorage`) or in the server enviro
 - **OAuth (recommended, and required for a shared instance).** Create a GitHub OAuth App with the callback `https://<host>/api/auth/callback/github`. Set `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`, and `AUTH_SECRET`. The token lives in an encrypted HTTP-only cookie and never reaches the browser. The shared `GITHUB_TOKEN` is then used only by the scheduled jobs (opt out with `JETWALL_ALLOW_ANONYMOUS=true`).
 - **`GITHUB_TOKEN` only (single user or a trusted network).** All requests use this token. Put the app behind your own access control if it isn't localhost.
 
-### Many users on one instance
+### Shared teams that survive restarts
+Teams (members, sprint cadence, WIP limits, Slack channel, notifications) are **shared by everyone** on an instance. Anyone can **propose** a new team or a change; an approver accepts it. Where they're stored:
+
+| Store | Set | Survives pod restarts | Replicas | Proposals |
+|---|---|---|---|---|
+| **GitHub repo** (recommended) | `JETWALL_CONFIG_REPO=org/repo` | ✅ it's in git | any | each proposal is a **pull request**; merging it (in jetwall or on GitHub) applies it, so branch protection and CODEOWNERS decide who approves |
+| **File on a volume** | `JETWALL_DATA_DIR=/data` + the `team-store-pvc` Kustomize component | ✅ PersistentVolume | 1 (single writer) | pending in the app; `JETWALL_ADMINS` approve |
+| Local dev | nothing (`./.jetwall/teams.json`) | ✅ on your disk | — | same as file |
+| None (Kubernetes without either) | — | ❌ browser only | — | — |
+
+A ConfigMap (`JETWALL_CONFIG`) is still useful for **read-only defaults** (repos, sections, SLAs), but a ConfigMap can't be written from inside the pod, so it isn't where team edits go. Slack webhook URLs are never written to the repo or sent to browsers.
+
+The scheduled jobs (`/api/cron/*`) and **Post digest now** read teams from the same store.
+
+
 When OAuth is configured, jetwall is multi-user out of the box:
 
 1. **Automatic sign-in.** Any page visit without a session goes straight to GitHub's *Authorize jetwall* screen. There is no login form. Each person clicks **Authorize** once. After that, GitHub signs them in silently on every visit.

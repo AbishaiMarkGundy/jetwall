@@ -14,4 +14,11 @@ services:
     environment:
       AUTH_URL: http://localhost:3000
       JETWALL_APP_URL: http://localhost:3000
+      # Shared teams + proposals survive container restarts in this volume.
+      JETWALL_DATA_DIR: /data
+    volumes:
+      - jetwall-data:/data
     restart: unless-stopped
+
+volumes:
+  jetwall-data:

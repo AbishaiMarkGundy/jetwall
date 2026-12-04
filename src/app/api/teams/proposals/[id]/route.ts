@@ -1,0 +1,20 @@
+import { resolveActor } from "@/lib/server/actor";
+import { readRegistry, registryBackend } from "@/lib/server/registry";
+import { errorResponse, unauthorized } from "@/lib/server/token";
+
+/** Approve or reject a proposal: { decision: "approve" | "reject" }. */
+export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const actor = await resolveActor(req);
+  if (!actor) return unauthorized();
+  const backend = registryBackend();
+  if (!backend) return Response.json({ error: "No shared team store is configured" }, { status: 409 });
+  const { id } = await params;
+  const { decision } = await req.json().catch(() => ({}));
+  if (decision !== "approve" && decision !== "reject") return Response.json({ error: "Expected { decision: approve|reject }" }, { status: 400 });
+  try {
+    await backend.decide(actor, id, decision);
+    return Response.json({ ok: true, registry: await readRegistry(actor) });
+  } catch (err) {
+    return errorResponse(err, 422);
+  }
+}

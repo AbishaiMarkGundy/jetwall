@@ -20,7 +20,8 @@ WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0 \
     # NextAuth behind a proxy / ingress: trust the forwarded host.
     AUTH_TRUST_HOST=true
-RUN addgroup -S -g 10001 jetwall && adduser -S -u 10001 -G jetwall jetwall
+RUN addgroup -S -g 10001 jetwall && adduser -S -u 10001 -G jetwall jetwall \
+ && mkdir -p /data && chown jetwall:jetwall /data
 COPY --from=build --chown=jetwall:jetwall /app/.next/standalone ./
 COPY --from=build --chown=jetwall:jetwall /app/.next/static ./.next/static
 COPY --from=build --chown=jetwall:jetwall /app/public ./public

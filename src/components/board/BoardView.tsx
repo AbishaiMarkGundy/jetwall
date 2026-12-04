@@ -40,7 +40,6 @@ function endLabel(count: number, suffix: string) {
   return EndLabel;
 }
 
-const TONE_BORDER = { slate: "border-t-mute", cyan: "border-t-wall", amber: "border-t-clu", emerald: "border-t-iso" } as const;
 
 function DaysDots({ days }: { days: number }) {
   // Jira-style "days in column": one dot per day, capped, amber past 3, red past 7.
@@ -77,13 +76,12 @@ function Card({ card, now, dragging, onDragStart, onDragEnd, onOpen }: {
       tabIndex={0}
       onKeyDown={(e) => e.key === "Enter" && onOpen()}
       className={cx(
-        "group relative cursor-pointer rounded-md border bg-panel-2/80 p-2.5 text-left transition hover:border-wall/50 hover:shadow-glow-wall focus-visible:outline-wall",
+        "group relative cursor-pointer rounded-md border bg-panel-2/80 p-2.5 text-left transition hover:border-wall/50 hover:elev-1 focus-visible:outline-wall",
         blocked ? "border-fail/60" : "border-line",
         dragging && "opacity-40",
         card.column === "done" && "opacity-75",
       )}
     >
-      {blocked && <span className="absolute inset-y-2 left-0 w-0.5 rounded-r bg-fail glow-fail" />}
       <div className="line-clamp-2 text-[12.5px] leading-snug text-ink">{card.title}</div>
       <div className="mt-2 flex items-center gap-1.5">
         <span className={cx("font-mono text-[10.5px]", card.column === "done" ? "text-mute line-through" : "text-sub/70")}>{card.key}</span>
@@ -125,14 +123,16 @@ function Card({ card, now, dragging, onDragStart, onDragEnd, onOpen }: {
 export function BoardView() {
   const params = useSearchParams();
   const router = useRouter();
-  const { config, teams, hydrated } = useWorkspaceConfig();
+  const { config, teams, hydrated, prefs, setPref } = useWorkspaceConfig();
   const pulls = usePulls();
   const queues = useQueues();
   const action = useQueueAction();
   const openNudge = useOpenNudge();
   const toast = useToast();
 
-  const teamId = params.get("team") ?? teams[0]?.id ?? null;
+  // URL > last board team > the team picked in the inbox > first team.
+  const inboxTeam = prefs.inboxView?.startsWith("team:") ? prefs.inboxView.slice(5) : undefined;
+  const teamId = [params.get("team"), prefs.boardTeam, inboxTeam].find((id) => id && teams.some((t) => t.id === id)) ?? teams[0]?.id ?? null;
   const team = teams.find((t) => t.id === teamId) ?? null;
   const [now, setNow] = useState(0);
   useEffect(() => {
@@ -220,6 +220,7 @@ export function BoardView() {
     const p = new URLSearchParams(params);
     p.set("team", v.replace(/^team:/, ""));
     router.replace(`/board?${p}`);
+    setPref("boardTeam", v.replace(/^team:/, ""));
     setOffset(0);
   };
 
@@ -244,7 +245,7 @@ export function BoardView() {
     <div className="mx-auto max-w-[1600px]">
       {/* Header */}
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-semibold tracking-tight"><span className="text-glow-wall text-wall">Sprint</span> Board</h1>
+        <h1 className="text-lg font-semibold tracking-tight">Sprint Board</h1>
         <PerspectivePicker value={team ? `team:${team.id}` : ""} onChange={setTeam} allowMe={false} />
         {sprint && (
           <div className="flex items-center rounded-md border border-line bg-panel/70 text-xs">
@@ -275,7 +276,7 @@ export function BoardView() {
             <div className="flex min-w-60 flex-1 items-center gap-3">
               <span className="text-sub/70">Progress</span>
               <div className="flex h-2 flex-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuenow={board.done} aria-valuemax={board.total}>
-                <div className="rounded-full bg-iso glow-iso" style={{ width: `${board.total ? (board.done / board.total) * 100 : 0}%` }} />
+                <div className="rounded-full bg-iso" style={{ width: `${board.total ? (board.done / board.total) * 100 : 0}%` }} />
               </div>
               <span className="font-mono text-ink">{board.done}/{board.total}</span>
             </div>
@@ -337,7 +338,7 @@ export function BoardView() {
                   const n = columnCount(col);
                   const overLimit = !!limit && n > limit;
                   return (
-                    <div key={col} className={cx("rounded-md border border-t-2 bg-panel/80 px-3 py-2", TONE_BORDER[meta.tone], overLimit ? "border-fail/60 bg-fail/[0.07]" : "border-line")}>
+                    <div key={col} className={cx("rounded-shape border bg-panel px-3 py-2", overLimit ? "border-fail/60 bg-fail/[0.07]" : "border-line")}>
                       <div className="flex items-center gap-2">
                         <span className="text-[11px] font-semibold tracking-widest uppercase">{meta.label}</span>
                         <span className={cx("font-mono text-xs", overLimit ? "text-fail" : "text-sub/70")}>{n}{limit ? <span className="text-mute"> / {limit}</span> : null}</span>
@@ -393,7 +394,7 @@ export function BoardView() {
                                 "min-h-16 space-y-2 rounded-md border border-dashed p-1.5 transition",
                                 drag && drag.column !== col
                                   ? allowed
-                                    ? over === cellId ? "border-wall bg-wall/10 shadow-glow-wall" : "border-wall/40 bg-wall/[0.03]"
+                                    ? over === cellId ? "border-wall bg-wall/10" : "border-wall/40 bg-wall/[0.03]"
                                     : over === cellId ? "border-fail/50 bg-fail/[0.04]" : "border-transparent opacity-60"
                                   : "border-transparent bg-panel/30",
                               )}
