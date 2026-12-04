@@ -1,7 +1,7 @@
 {
   "name": "jetwall-desktop",
   "productName": "jetwall",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "jetwall, the team-first PR workspace for GitHub, as a desktop app.",
   "author": "jetwall contributors",
   "main": "main.cjs",

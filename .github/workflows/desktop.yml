@@ -23,7 +23,19 @@ jobs:
           - os: windows-latest
             args: --win nsis --x64
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out
+        # This is a SHA-256 git repository. actions/checkout fetches by commit id,
+        # which fails here ("couldn't find remote ref"), so fetch the ref by name.
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_REF"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='Checked out %H'
       - uses: actions/setup-node@v4
         with:
           node-version: 22
