@@ -1,11 +1,15 @@
 import "server-only";
 import { allowAnonymous, authConfigured, readSession } from "./session";
+import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
+
+export { DEMO_ONLY, demoOnlyResponse };
 
 export { readSession };
 
 export type TokenSource = "session" | "env" | null;
 
 export async function resolveGitHubToken(req: Request): Promise<{ token: string | null; source: TokenSource; login: string | null }> {
+  if (DEMO_ONLY) return { token: null, source: null, login: null };
   const jwt = await readSession(req);
   const t = jwt?.githubToken;
   if (typeof t === "string" && t) return { token: t, source: "session", login: typeof jwt?.login === "string" ? jwt.login : null };
@@ -16,10 +20,12 @@ export async function resolveGitHubToken(req: Request): Promise<{ token: string 
 
 /** Token for scheduled jobs: always the server's own GITHUB_TOKEN. */
 export function serverGitHubToken(): string | null {
+  if (DEMO_ONLY) return null;
   return process.env.GITHUB_TOKEN || null;
 }
 
 export function cronAuthorized(req: Request) {
+  if (DEMO_ONLY) return false;
   const secret = process.env.CRON_SECRET;
   return !!secret && req.headers.get("authorization") === `Bearer ${secret}`;
 }

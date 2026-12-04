@@ -1,9 +1,11 @@
 import { resolveActor } from "@/lib/server/actor";
 import { readRegistry, registryBackend } from "@/lib/server/registry";
 import { errorResponse, unauthorized } from "@/lib/server/token";
+import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
 /** Approve or reject a proposal: { decision: "approve" | "reject" }. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (DEMO_ONLY) return demoOnlyResponse();
   const actor = await resolveActor(req);
   if (!actor) return unauthorized();
   const backend = registryBackend();

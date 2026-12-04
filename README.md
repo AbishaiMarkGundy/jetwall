@@ -140,6 +140,9 @@ All configuration lives in your browser (`localStorage`) or in the server enviro
 
 - **`GITHUB_TOKEN` only (single user or a trusted network).** All requests use this token. Put the app behind your own access control if it isn't localhost.
 
+### Public demo (demo only)
+To host a public showcase that nobody can point at real data, build and run with `NEXT_PUBLIC_JETWALL_DEMO_ONLY=true`. Demo Mode is then always on and can't be switched off. Every API route except `/api/healthz` answers 404, so the server never accepts a token, never calls GitHub or Slack, and never writes team data. The sign-in and `/connect` pages redirect home. Leave the GitHub, Slack and auth variables unset on that deployment.
+
 ### Shared teams that survive restarts
 Each organization runs **its own** jetwall, and its teams (members, sprint cadence, WIP limits, Slack channel, notifications) are stored **inside that deployment**, shared by everyone who uses it. Anyone can **propose** a new team or a change; an approver (`JETWALL_ADMINS`, or everyone if empty) accepts or rejects it in **Settings → Teams**.
 

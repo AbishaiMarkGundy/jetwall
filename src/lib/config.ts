@@ -1,3 +1,5 @@
+import { DEMO_ONLY } from "./demoOnly";
+
 // Workspace configuration: persisted in localStorage (zero DB) and
 // exportable/importable as JSON. The same shape is accepted by the cron
 // routes and by the server-provided team defaults (JETWALL_CONFIG), so a team
@@ -336,7 +338,7 @@ export function parseConfig(input: unknown): WorkspaceConfig {
   const method = o.mergeMethod === "MERGE" || o.mergeMethod === "REBASE" ? o.mergeMethod : "SQUASH";
   return {
     version: 2,
-    demoMode: bool(o.demoMode, DEFAULT_CONFIG.demoMode),
+    demoMode: DEMO_ONLY || bool(o.demoMode, DEFAULT_CONFIG.demoMode),
     repos: strList(o.repos, REPO_RE),
     hiddenRepos: strList(o.hiddenRepos, REPO_RE),
     repoGroups: groups,

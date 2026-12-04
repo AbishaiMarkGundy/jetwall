@@ -4,8 +4,10 @@
 import { runDigests } from "@/lib/server/digests";
 import { cronAuthorized, resolveGitHubToken, serverGitHubToken } from "@/lib/server/token";
 import { cronWorkspace } from "@/lib/server/workspace";
+import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
 async function handle(req: Request) {
+  if (DEMO_ONLY) return demoOnlyResponse();
   const url = new URL(req.url);
   const dryRun = ["1", "true"].includes(url.searchParams.get("dryRun") ?? "");
   const session = await resolveGitHubToken(req);

@@ -1,5 +1,6 @@
 import { verifyGitHubToken } from "@/lib/server/githubToken";
 import { tokenLoginEnabled } from "@/lib/server/session";
+import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
 /**
  * "Connect with gh", step 1: checks a token with GitHub and says whose it is,
@@ -7,6 +8,7 @@ import { tokenLoginEnabled } from "@/lib/server/session";
  * so a link carrying someone else's token can't silently sign you in as them.
  */
 export async function POST(req: Request) {
+  if (DEMO_ONLY) return demoOnlyResponse();
   if (!tokenLoginEnabled) return new Response(null, { status: 404 });
 
   // Same-origin only: the browser always sends Origin on a cross-site POST.
