@@ -1,5 +1,6 @@
 import { resolveActor } from "@/lib/server/actor";
-import { readRegistry, registryBackend } from "@/lib/server/registry";
+import { readRegistry, redactTeam, registryBackend } from "@/lib/server/registry";
+import { TeamConflictError } from "@/lib/server/registry/store";
 import { errorResponse, unauthorized } from "@/lib/server/token";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
@@ -17,6 +18,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     await backend.decide(actor, id, decision);
     return Response.json({ ok: true, registry: await readRegistry(actor) });
   } catch (err) {
+    if (err instanceof TeamConflictError) {
+      return Response.json({ error: err.message, conflict: { current: err.current ? redactTeam(err.current) : null } }, { status: 409 });
+    }
     return errorResponse(err, 422);
   }
 }

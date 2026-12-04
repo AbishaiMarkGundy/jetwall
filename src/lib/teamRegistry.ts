@@ -20,6 +20,9 @@ export interface TeamProposal {
   teamId: string;
   /** The proposed team (for delete: the team being removed). */
   team: Team;
+  /** Updates: only the fields changed, and the team rev they were based on. Older proposals have neither. */
+  patch?: TeamPatch;
+  baseRev?: number;
   note: string;
   proposedBy: string;
   proposedAt: string;
@@ -33,6 +36,8 @@ export interface TeamRegistryPayload {
   canApprove: boolean;
   /** Human-readable location: "secret jetwall/jetwall-teams" or a file path. */
   location: string | null;
+  /** Recent changes to shared teams, newest first (no secret values). */
+  audit?: AuditEntry[];
   error?: string;
 }
 
@@ -64,3 +69,116 @@ export function describeChange(before: Team | undefined, after: Team, kind: Prop
   if (JSON.stringify(before.notify) !== JSON.stringify(after.notify)) out.push("Notification settings changed");
   return out.length ? out : ["No visible changes"];
 }
+
+// --- Partial updates, revisions, audit ---------------------------------------
+// Settings sends only the fields a user changed (a patch) plus the team `rev` the
+// edit started from. The server merges the patch into the stored team, and refuses
+// (409) when the team has moved on, so a stale page can't overwrite someone else's
+// members, webhook or sprint.
+
+/** Team fields a patch may change. The webhook is separate: it can be set, or removed explicitly. */
+export const PATCH_FIELDS = ["name", "members", "githubTeam", "slackChannel", "sprint", "wipLimits", "notify"] as const;
+export type PatchField = (typeof PATCH_FIELDS)[number];
+
+export type TeamPatch = Partial<Pick<Team, PatchField>> & {
+  /** A new webhook URL. Blank or missing never clears the stored one. */
+  slackWebhookUrl?: string;
+  /** Explicitly remove the stored webhook (approvers only). */
+  removeWebhook?: true;
+};
+
+const WEBHOOK_URL_RE = /^https:\/\/hooks\.slack\.com\/(services|workflows|triggers)\/[A-Za-z0-9/_-]+$/;
+
+/**
+ * Slack channel for a team: a channel ID (C… public, G… private) or "#name". User,
+ * workspace and enterprise IDs (U…, W…, T…, E…) and DM IDs (D…) aren't channels.
+ * Null when fine (blank is fine: no channel).
+ */
+export function channelError(raw: string): string | null {
+  const v = raw.trim();
+  if (!v) return null;
+  if (/^#[a-z0-9][a-z0-9._-]{0,79}$/i.test(v)) return null;
+  if (/^[CG][A-Z0-9]{8,}$/.test(v)) return null;
+  const kind = { U: "a user", W: "a user", T: "a workspace", E: "an enterprise", D: "a direct message" }[v[0]];
+  if (kind && /^[UWTED][A-Z0-9]{8,}$/.test(v)) return `"${v}" is ${kind} ID, not a channel. Use a channel ID (C… or G…) or #channel-name.`;
+  return `"${v}" isn't a Slack channel. Use a channel ID (C… or G…) or #channel-name.`;
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The patch that turns `base` into `draft`: only fields that differ. A webhook is
+ * included only when a new URL was typed (never blank, never the redacted placeholder).
+ */
+export function diffTeam(base: Team, draft: Team, opts: { removeWebhook?: boolean } = {}): TeamPatch {
+  const patch: TeamPatch = {};
+  for (const f of PATCH_FIELDS) if (!same(base[f], draft[f])) (patch as Record<string, unknown>)[f] = draft[f];
+  const hook = draft.slackWebhookUrl.trim();
+  if (opts.removeWebhook) patch.removeWebhook = true;
+  else if (hook && hook !== REDACTED_WEBHOOK && hook !== base.slackWebhookUrl) patch.slackWebhookUrl = hook;
+  return patch;
+}
+
+export const isEmptyPatch = (p: TeamPatch) => Object.keys(p).length === 0;
+
+/** Validate and normalize a patch sent by a browser. */
+export function parseTeamPatch(raw: unknown): { patch: TeamPatch } | { error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "Expected a patch object" };
+  const o = raw as Record<string, unknown>;
+  const patch: TeamPatch = {};
+  for (const f of PATCH_FIELDS) {
+    if (!(f in o)) continue;
+    // parseTeam normalizes each field the same way it does a whole team.
+    const parsed = parseTeam({ name: "x", [f]: o[f] })!;
+    if (f === "name") {
+      const name = typeof o.name === "string" ? o.name.trim() : "";
+      if (!name) return { error: "A team needs a name" };
+      patch.name = parseTeam({ name })!.name;
+    } else if (f === "slackChannel") {
+      const err = channelError(typeof o.slackChannel === "string" ? o.slackChannel : "");
+      if (err) return { error: err };
+      patch.slackChannel = parsed.slackChannel;
+    } else {
+      (patch as Record<string, unknown>)[f] = parsed[f];
+    }
+  }
+  if (o.removeWebhook === true) patch.removeWebhook = true;
+  else if (typeof o.slackWebhookUrl === "string" && o.slackWebhookUrl.trim() && o.slackWebhookUrl.trim() !== REDACTED_WEBHOOK) {
+    const hook = o.slackWebhookUrl.trim();
+    if (!WEBHOOK_URL_RE.test(hook)) return { error: "Webhook URL must be an https://hooks.slack.com/ URL" };
+    patch.slackWebhookUrl = hook;
+  }
+  return { patch };
+}
+
+/** Merge a patch into a team. Fields not in the patch are left exactly as they were. */
+export function applyTeamPatch(team: Team, patch: TeamPatch): Team {
+  const next: Team = { ...team };
+  for (const f of PATCH_FIELDS) if (patch[f] !== undefined) (next as unknown as Record<string, unknown>)[f] = structuredClone(patch[f]);
+  if (patch.removeWebhook) next.slackWebhookUrl = "";
+  else if (patch.slackWebhookUrl && patch.slackWebhookUrl !== REDACTED_WEBHOOK) next.slackWebhookUrl = patch.slackWebhookUrl;
+  return next;
+}
+
+/** Field names a patch touches, for the audit log. Never values: webhooks are secrets. */
+export function patchFields(patch: TeamPatch): string[] {
+  const out: string[] = PATCH_FIELDS.filter((f) => patch[f] !== undefined);
+  if (patch.removeWebhook) out.push("slackWebhookUrl (removed)");
+  else if (patch.slackWebhookUrl) out.push("slackWebhookUrl (set)");
+  return out;
+}
+
+/** One applied change to a shared team. */
+export interface AuditEntry {
+  at: string;
+  /** GitHub login that saved it (for an approved proposal: the approver). */
+  by: string;
+  /** For an approved proposal: who proposed it. */
+  proposedBy?: string;
+  teamId: string;
+  team: string;
+  action: ProposalKind;
+  fields: string[];
+}
+
+export const AUDIT_MAX = 200;

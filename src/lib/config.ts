@@ -143,6 +143,8 @@ export interface Team {
   sprint: SprintSettings;
   wipLimits: Partial<Record<BoardColumnId, number>>;
   notify: TeamNotify;
+  /** Shared teams: bumped on every write; updates must name the rev they started from. */
+  rev?: number;
 }
 
 export const DEFAULT_NOTIFY: TeamNotify = {
@@ -293,6 +295,7 @@ export function parseTeam(v: unknown, i = 0): Team | null {
       queueBlocker: bool(notify.queueBlocker, DEFAULT_NOTIFY.queueBlocker),
       mirrorBlockersToChannel: bool(notify.mirrorBlockersToChannel, DEFAULT_NOTIFY.mirrorBlockersToChannel),
     },
+    ...(Number.isInteger(o.rev) && (o.rev as number) > 0 ? { rev: o.rev as number } : {}),
   };
 }
 
