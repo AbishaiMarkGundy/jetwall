@@ -12,7 +12,10 @@ import { allowAnonymous, authConfigured, hasGitHubSession } from "@/lib/server/s
 export async function proxy(req: NextRequest) {
   if (!authConfigured || allowAnonymous()) return NextResponse.next();
   if (await hasGitHubSession(req)) return NextResponse.next();
-  const url = new URL("/signin", req.url);
+  // nextUrl keeps the basePath; `new URL("/signin", req.url)` would drop it.
+  const url = req.nextUrl.clone();
+  url.pathname = "/signin";
+  url.search = "";
   url.searchParams.set("callbackUrl", req.nextUrl.pathname + req.nextUrl.search);
   return NextResponse.redirect(url);
 }

@@ -10,6 +10,7 @@ import { NUDGE_LABEL, nudgeKey, type Nudge } from "@/lib/nudges";
 import { buildNudgeMessage } from "@/lib/slack/blocks";
 import { Avatar, Button, Kbd, Pill } from "./ui/primitives";
 import { useToast } from "./ui/Toast";
+import { withBase } from "@/lib/basePath";
 
 const NudgeCtx = createContext<(n: Nudge | null) => void>(() => {});
 export const useOpenNudge = () => useContext(NudgeCtx);
@@ -89,7 +90,7 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
   );
 
   const preview = useMemo(
-    () => (nudge ? buildNudgeMessage(nudge, mentions(nudge), { appUrl: typeof window !== "undefined" ? window.location.origin : undefined }) : null),
+    () => (nudge ? buildNudgeMessage(nudge, mentions(nudge), { appUrl: typeof window !== "undefined" ? window.location.origin + withBase("") : undefined }) : null),
     [nudge, mentions],
   );
 
@@ -102,7 +103,7 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
     if (!nudge || sending) return;
     setSending(true);
     try {
-      const res = await fetch("/api/slack/nudge", {
+      const res = await fetch(withBase("/api/slack/nudge"), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({

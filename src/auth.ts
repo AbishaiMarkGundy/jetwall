@@ -4,6 +4,7 @@ import GitHub from "next-auth/providers/github";
 import type { Provider } from "next-auth/providers";
 import { verifyGitHubToken } from "@/lib/server/githubToken";
 import { authSecret, oauthConfigured, tokenLoginEnabled } from "@/lib/server/session";
+import { withBase } from "@/lib/basePath";
 
 const providers: Provider[] = [];
 
@@ -38,6 +39,8 @@ if (tokenLoginEnabled) {
 // lib/server/token.ts) and is never exposed through the client session.
 export const { handlers, auth, signIn, signOut } = NextAuth({
   secret: authSecret,
+  // Under a sub-path (NEXT_PUBLIC_BASE_PATH) the auth routes live at <base>/api/auth.
+  basePath: withBase("/api/auth"),
   providers,
   session: { strategy: "jwt" },
   callbacks: {

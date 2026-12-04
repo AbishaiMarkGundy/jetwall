@@ -6,6 +6,7 @@ import { signIn } from "next-auth/react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { cx } from "@/lib/format";
 import { Avatar, Button, GithubIcon } from "./ui/primitives";
+import { withBase } from "@/lib/basePath";
 
 type Os = "mac" | "linux" | "windows";
 type Reason = "malformed" | "invalid" | "missing_scopes" | "unavailable";
@@ -96,12 +97,12 @@ export function ConnectView() {
   const origin = useClientValue(() => window.location.origin, "");
   const detectedOs = useClientValue(detectOs, "mac");
   const os = chosenOs ?? detectedOs;
-  const url = `${origin}/connect${callbackUrl === "/inbox" ? "" : `?callbackUrl=${encodeURIComponent(callbackUrl)}`}`;
+  const url = `${origin}${withBase("/connect")}${callbackUrl === "/inbox" ? "" : `?callbackUrl=${encodeURIComponent(callbackUrl)}`}`;
 
   const preview = async () => {
     setState({ kind: "checking" });
     try {
-      const res = await fetch("/api/connect/preview", {
+      const res = await fetch(withBase("/api/connect/preview"), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ token: tokenRef.current }),
@@ -138,7 +139,7 @@ export function ConnectView() {
     const res = await signIn("gh-token", { token: tokenRef.current, redirect: false }).catch(() => null);
     tokenRef.current = null;
     if (!res || res.error) setState({ kind: "error", reason: "invalid" });
-    else window.location.assign(callbackUrl);
+    else window.location.assign(withBase(callbackUrl));
   };
 
   return (

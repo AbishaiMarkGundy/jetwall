@@ -14,6 +14,7 @@ import { ThemeMenu } from "./ui/ThemePicker";
 import { CommandPalette } from "./CommandPalette";
 import { NudgeCenter } from "./NudgeCenter";
 import { GithubIcon, Kbd, Tip } from "./ui/primitives";
+import { withBase } from "@/lib/basePath";
 
 const NAV = [
   { href: "/inbox", label: "Inbox", icon: Inbox, key: "i" },
@@ -112,13 +113,13 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Tip>
             {me.data?.signedIn ? (
               <Tip side="right" label={`Signed in as ${me.data.login ?? "GitHub user"}. Click to sign out`}>
-                <button onClick={() => void signOut({ redirectTo: "/signed-out" })} className="rounded-md p-2 text-mute hover:bg-panel hover:text-clu" aria-label="Sign out">
+                <button onClick={() => void signOut({ redirectTo: withBase("/signed-out") })} className="rounded-md p-2 text-mute hover:bg-panel hover:text-clu" aria-label="Sign out">
                   <LogOut className="size-[18px]" />
                 </button>
               </Tip>
             ) : me.data?.oauthConfigured ? (
               <Tip side="right" label="Sign in with GitHub">
-                <button onClick={() => void signIn("github", { redirectTo: pathname })} className="rounded-md p-2 text-wall hover:bg-wall/10" aria-label="Sign in with GitHub">
+                <button onClick={() => void signIn("github", { redirectTo: withBase(pathname) })} className="rounded-md p-2 text-wall hover:bg-wall/10" aria-label="Sign in with GitHub">
                   <GithubIcon className="size-[18px]" />
                 </button>
               </Tip>

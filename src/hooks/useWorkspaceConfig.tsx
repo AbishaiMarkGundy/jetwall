@@ -5,6 +5,7 @@ import { DEFAULT_CONFIG, parseConfig, redactConfig, type Team, type WorkspaceCon
 import { useQuery } from "@tanstack/react-query";
 import { DEMO_TEAMS } from "@/lib/demo";
 import type { TeamRegistryPayload } from "@/lib/teamRegistry";
+import { withBase } from "@/lib/basePath";
 
 const CONFIG_KEY = "jetwall:config:v1";
 const NUDGE_LOG_KEY = "jetwall:nudge-log:v1";
@@ -25,10 +26,10 @@ const scoped = (key: string, login: string | null) => (login ? `${key}:${login.t
 /** First visit with no saved workspace: the team's server defaults if any,
  * otherwise (signed in) the repos this user is actually involved in. */
 async function seedConfig(login: string | null): Promise<{ config: WorkspaceConfig; fromServer: boolean } | null> {
-  const server = await fetch("/api/config").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const server = await fetch(withBase("/api/config")).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (server?.config) return { config: parseConfig(server.config), fromServer: true };
   if (!login) return null;
-  const mine = await fetch("/api/github/my-repos").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const mine = await fetch(withBase("/api/github/my-repos")).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (Array.isArray(mine?.repos) && mine.repos.length) return { config: parseConfig({ demoMode: false, repos: mine.repos }), fromServer: false };
   return { config: parseConfig({ demoMode: false }), fromServer: false };
 }
@@ -79,7 +80,7 @@ export function WorkspaceConfigProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     // localStorage is only readable after mount; render defaults until then.
     (async () => {
-      const me = await fetch("/api/me").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      const me = await fetch(withBase("/api/me")).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       const login: string | null = me?.signedIn && typeof me.login === "string" ? me.login : null;
       keys.current = { config: scoped(CONFIG_KEY, login), nudges: scoped(NUDGE_LOG_KEY, login), prefs: scoped(PREFS_KEY, login) };
       if (login) {
@@ -149,7 +150,7 @@ export function WorkspaceConfigProvider({ children }: { children: ReactNode }) {
   const registryQuery = useQuery<TeamRegistryPayload | null>({
     queryKey: ["team-registry"],
     queryFn: async () => {
-      const r = await fetch("/api/teams");
+      const r = await fetch(withBase("/api/teams"));
       return r.ok ? r.json() : null;
     },
     enabled: hydrated,
