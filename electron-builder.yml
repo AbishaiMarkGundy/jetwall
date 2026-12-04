@@ -1,0 +1,50 @@
+# Desktop builds: macOS .dmg and Windows .exe installer.
+#   npm run desktop:dist   (builds for the OS you're on)
+# CI builds both on tag push: .github/workflows/desktop.yml
+appId: dev.jetwall.desktop
+productName: jetwall
+copyright: jetwall contributors
+directories:
+  app: desktop
+  output: dist-desktop
+  buildResources: desktop/build
+files:
+  - main.cjs
+  - package.json
+  - "!node_modules/**"
+# The standalone Next.js server (with its node_modules) is copied next to the
+# app by desktop/after-pack.cjs, and run from disk by Electron's own Node.
+afterPack: desktop/after-pack.cjs
+asar: true
+artifactName: jetwall-${os}-${arch}.${ext}
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  category: public.app-category.developer-tools
+  # Ad-hoc signed unless CSC_LINK / APPLE_* secrets are set for a real
+  # Developer ID signature and notarization.
+  identity: "-"
+  # Hardened runtime is only needed for notarization; turn it on with real signing.
+  hardenedRuntime: false
+  icon: desktop/build/icon.png
+dmg:
+  artifactName: jetwall-mac-${arch}.${ext}
+  title: jetwall ${version}
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: desktop/build/icon.png
+  artifactName: jetwall-windows-${arch}-setup.${ext}
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: jetwall
+linux:
+  target: [AppImage]
+  category: Development
+  artifactName: jetwall-linux-${arch}.${ext}
+publish: null

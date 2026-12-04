@@ -44,3 +44,6 @@ next-env.d.ts
 # k8s overlay secrets
 deploy/k8s/**/secrets.env
 .jetwall/
+
+# desktop builds
+/dist-desktop

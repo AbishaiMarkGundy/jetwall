@@ -1,6 +1,6 @@
 {
   "name": "jetwall",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -10,7 +10,10 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "setup": "node scripts/setup.mjs",
-    "local": "next build && next start"
+    "local": "next build && next start",
+    "desktop:prepare": "node scripts/desktop-prepare.mjs",
+    "desktop": "electron desktop",
+    "desktop:dist": "npm run desktop:prepare && electron-builder"
   },
   "dependencies": {
     "@octokit/graphql": "^9.0.6",
@@ -33,6 +36,8 @@
     "@types/node": "^22.20.7",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
     "eslint": "^10",
     "eslint-config-next": "16.5.0",
     "tailwindcss": "4.3.3",
