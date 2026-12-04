@@ -19,7 +19,7 @@ afterEach(() => vi.unstubAllEnvs());
 describe("demo-only deployment", () => {
   it("refuses every API route except health and a fixed /api/me", async () => {
     const { proxy } = await load(true);
-    for (const path of ["/api/github/pulls", "/api/github/actions", "/api/slack/nudge", "/api/connect/preview", "/api/auth/signin/github", "/api/teams/proposals", "/api/cron/nudges", "/api/config"]) {
+    for (const path of ["/api/github/pulls", "/api/github/actions", "/api/slack/nudge", "/api/connect/preview", "/api/auth/signin/github", "/api/teams/proposals", "/api/cron/nudges", "/api/config", "/api/repos"]) {
       const res = await proxy(req(path, { method: "POST" }));
       expect(res.status, path).toBe(404);
     }

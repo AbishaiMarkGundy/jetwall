@@ -1,0 +1,9 @@
+# Build settings for hosting jetwall on Netlify (Next.js via Netlify's OpenNext adapter).
+# For a public showcase, also set NEXT_PUBLIC_JETWALL_DEMO_ONLY=true in the site's
+# environment variables (all scopes) and leave the GitHub, Slack and auth variables unset.
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"

@@ -5,6 +5,7 @@ import { githubState } from "@/lib/server/githubState";
 import { isApprover, registryBackend } from "@/lib/server/registry";
 import { errorResponse, resolveGitHubToken, unauthorized } from "@/lib/server/token";
 import type { RepoSlug, SharedReposPayload } from "@/lib/types";
+import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
 // The instance's shared repo list: onboarded once by anyone, there for every user
 // (now and later). Each user only sees the repos their own GitHub token can see.
@@ -16,6 +17,7 @@ async function listFor(token: string, repos: string[], login: string | null, bac
 }
 
 export async function GET(req: Request) {
+  if (DEMO_ONLY) return demoOnlyResponse();
   await connection();
   const actor = await resolveActor(req);
   const { token } = await resolveGitHubToken(req);
@@ -32,6 +34,7 @@ export async function GET(req: Request) {
 
 /** `{ add?: string[], remove?: string[] }`. Added repos must be visible to the caller's token. */
 export async function POST(req: Request) {
+  if (DEMO_ONLY) return demoOnlyResponse();
   const actor = await resolveActor(req);
   const { token } = await resolveGitHubToken(req);
   if (!actor || !token) return unauthorized();
