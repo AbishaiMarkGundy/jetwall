@@ -1,6 +1,6 @@
 "use client";
 
-import { Share2, Trash2 } from "lucide-react";
+import { Share2, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
@@ -30,6 +30,8 @@ export function RepositoriesSettings() {
   const qc = useQueryClient();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  /** Repos the server refused to add: kept on screen (a toast alone is gone in seconds). */
+  const [rejected, setRejected] = useState<string[]>([]);
 
   if (!sharedRepos || sharedRepos.backend === "none") {
     return <ListEditor multiline items={config.repos} onChange={(repos) => update({ repos })} placeholder={"acme/api\nacme/web"} validate={(s) => REPO_RE.test(s)} />;
@@ -45,6 +47,7 @@ export function RepositoriesSettings() {
       const json = (await res.json().catch(() => ({}))) as SharedReposPayload & { error?: string };
       if (!res.ok) throw new Error(json.error ?? `Request failed (${res.status})`);
       qc.setQueryData(["shared-repos"], json);
+      if (body.add?.length) setRejected(json.rejected ?? []);
       const added = (body.add ?? []).length - (json.rejected?.length ?? 0);
       if (json.rejected?.length) {
         toast({ tone: "warn", title: `Couldn't add ${json.rejected.length} ${json.rejected.length === 1 ? "repo" : "repos"}`, body: `Not found, or your GitHub access can't see: ${json.rejected.slice(0, 5).join(", ")}${json.rejected.length > 5 ? "…" : ""}` });
@@ -79,6 +82,16 @@ export function RepositoriesSettings() {
   return (
     <div className="space-y-3">
       <ListEditor multiline items={sharedRepos.repos} onChange={onChange} canRemove={sharedRepos.canRemove} busy={busy} placeholder={"acme/api\nacme/web"} validate={(s) => REPO_RE.test(s)} />
+      {rejected.length > 0 && (
+        <div role="alert" className="flex items-start gap-2 rounded-md border border-fail/40 bg-fail/[0.06] p-2.5 text-[11px] text-fail">
+          <span className="flex-1">
+            Not added ({rejected.length}): not found, or your GitHub account can&apos;t see{" "}
+            {rejected.length === 1 ? "it" : "them"}. Check the name, or ask someone with access to add it:{" "}
+            <span className="font-mono">{rejected.join(", ")}</span>
+          </span>
+          <button onClick={() => setRejected([])} className="text-mute hover:text-ink" aria-label="Dismiss not-added repos"><X className="size-3.5" /></button>
+        </div>
+      )}
       {(sharedRepos.hidden > 0 || sharedRepos.unchecked > 0) && (
         <p className="text-[11px] text-sub/70">
           {sharedRepos.hidden > 0 && <>{sharedRepos.hidden} more shared {sharedRepos.hidden === 1 ? "repo isn't" : "repos aren't"} visible to your GitHub account. </>}
