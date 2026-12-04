@@ -51,27 +51,71 @@ export function useScopedRepos(): string[] {
 // --- Rate-limit-aware polling -------------------------------------------------
 // The server reports GitHub's remaining budget with every payload. While it's low,
 // automatic refetches (interval and window focus) stop until it resets; the
-// refresh buttons still work. Polling also pauses while the tab is hidden.
+// refresh buttons still work. If GitHub refused calls outright (`rateLimited`),
+// the server is serving cached data until `resumesAt`, so polling waits until
+// then. While a cold start is still loading repos (`pending`), pulls poll faster.
+// Polling also pauses while the tab is hidden.
 
-let rateLimit: RateLimit | null = null;
+export interface GitHubStatus {
+  rateLimit: RateLimit | null;
+  /** Epoch ms the server will call GitHub again after a rate-limit refusal. */
+  limitedUntil: number | null;
+  /** Configured repos the server hasn't loaded yet. */
+  pending: number;
+}
+
+let status: GitHubStatus = { rateLimit: null, limitedUntil: null, pending: 0 };
 const listeners = new Set<() => void>();
 
-export function noteRateLimit(rl: RateLimit | null | undefined) {
-  if (!rl) return;
-  const next = mergeRateLimit(rateLimit, rl);
-  if (next?.remaining === rateLimit?.remaining && next?.resetAt === rateLimit?.resetAt) return;
-  rateLimit = next;
+function setStatus(next: GitHubStatus) {
+  const same =
+    next.rateLimit?.remaining === status.rateLimit?.remaining &&
+    next.rateLimit?.resetAt === status.rateLimit?.resetAt &&
+    next.limitedUntil === status.limitedUntil &&
+    next.pending === status.pending;
+  if (same) return;
+  status = next;
   listeners.forEach((l) => l());
 }
 
-export const getRateLimit = () => rateLimit;
+interface StatusFields {
+  rateLimit?: RateLimit | null;
+  rateLimited?: boolean;
+  resumesAt?: string | null;
+  pending?: number;
+}
 
-export function useRateLimit(): RateLimit | null {
+export function noteGitHubStatus(res: StatusFields, kind: string) {
+  const until = res.rateLimited && res.resumesAt ? Date.parse(res.resumesAt) : NaN;
+  setStatus({
+    rateLimit: res.rateLimit ? mergeRateLimit(status.rateLimit, res.rateLimit) : status.rateLimit,
+    limitedUntil: Number.isFinite(until) ? until : res.rateLimited === false ? null : status.limitedUntil,
+    pending: kind === "pulls" ? (res.pending ?? 0) : status.pending,
+  });
+}
+
+export const getGitHubStatus = () => status;
+const NO_STATUS: GitHubStatus = { rateLimit: null, limitedUntil: null, pending: 0 };
+
+export function useGitHubStatus(): GitHubStatus {
   return useSyncExternalStore(
     (l) => (listeners.add(l), () => listeners.delete(l)),
-    getRateLimit,
-    () => null,
+    getGitHubStatus,
+    () => NO_STATUS,
   );
+}
+
+/** Poll faster while a cold start is still loading repos. */
+const PENDING_POLL_MS = 10_000;
+
+/** Next automatic refetch: after a rate-limit refusal, once it lifts; `false` while the budget is low. */
+export function nextPoll(baseMs: number, s: GitHubStatus, kind: string, now?: number): number | false {
+  if (s.limitedUntil !== null) {
+    const wait = s.limitedUntil - (now ?? Date.now());
+    if (wait > 0) return Math.max(baseMs, wait + 2_000);
+  }
+  const interval = pollInterval(baseMs, s.rateLimit, now);
+  return interval !== false && kind === "pulls" && s.pending > 0 ? Math.min(interval, PENDING_POLL_MS) : interval;
 }
 
 /** Query keys whose next fetch is a user-initiated refresh (bypasses the server's cache and low-budget guard). */
@@ -79,16 +123,16 @@ const forceNext = new Set<string>();
 const takeForce = (kind: string) => forceNext.delete(kind);
 
 /** Polling options shared by the live GitHub queries. */
-const polite = (baseMs: number) => ({
-  refetchInterval: () => pollInterval(baseMs, rateLimit),
+const polite = (baseMs: number, kind: string) => ({
+  refetchInterval: () => nextPoll(baseMs, status, kind),
   refetchIntervalInBackground: false,
-  refetchOnWindowFocus: () => !isRateLimitLow(rateLimit),
+  refetchOnWindowFocus: () => !isRateLimitLow(status.rateLimit) && !(status.limitedUntil !== null && status.limitedUntil > Date.now()),
 });
 
-async function postTracked<T extends { rateLimit?: RateLimit | null }>(url: string, body: Record<string, unknown>, kind: string): Promise<T> {
+async function postTracked<T extends StatusFields>(url: string, body: Record<string, unknown>, kind: string): Promise<T> {
   const force = takeForce(kind);
   const res = await post<T>(url, force ? { ...body, force: true } : body);
-  noteRateLimit(res.rateLimit);
+  noteGitHubStatus(res, kind);
   return res;
 }
 
@@ -107,7 +151,7 @@ export function usePulls() {
     queryFn: () => (config.demoMode ? demoPulls(repos) : postTracked<PullsPayload>("/api/github/pulls", { repos }, "pulls")),
     enabled: hydrated,
     staleTime: 30_000,
-    ...polite(60_000),
+    ...polite(60_000, "pulls"),
     retry: (n, err) => !(err instanceof ApiError && err.status === 401) && n < 2,
   });
   /** Refresh now, from GitHub (not the server cache), even while the budget is low. */
@@ -123,7 +167,7 @@ export function useQueues() {
     queryFn: () => (config.demoMode ? demoQueues(repos) : postTracked<QueuesPayload>("/api/github/queues", { repos }, "queues")),
     enabled: hydrated && repos.length > 0,
     staleTime: 15_000,
-    ...polite(30_000),
+    ...polite(30_000, "queues"),
     retry: (n, err) => !(err instanceof ApiError && err.status === 401) && n < 2,
   });
   const refresh = useRefresh("queues", query.refetch);

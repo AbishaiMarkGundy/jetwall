@@ -100,8 +100,8 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             ),
         });
       }
-      for (const pr of data.pulls) {
-        const n = suggestNudge(pr, data.viewer);
+      for (const pr of data.viewer ? data.pulls : []) {
+        const n = suggestNudge(pr, data.viewer!);
         if (!n) continue;
         cmds.push({
           id: `nudge-${pr.id}`,

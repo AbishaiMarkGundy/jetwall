@@ -1,9 +1,10 @@
+import { GraphqlResponseError } from "@octokit/graphql";
 import { describe, expect, it } from "vitest";
-import type { GitHubClient } from "../github/fetchers";
+import { asRateLimited, type GitHubClient } from "../github/fetchers";
 import { applyPullChanges, changedPullsSearches, SEARCH_QUERY_MAX, volatilePullIds } from "../github/incremental";
 import { pool } from "../pool";
 import { isRateLimitLow, mergeRateLimit, pollInterval, type RateLimit } from "../rateLimit";
-import { createGitHubState, REPO_TTL_MS } from "../server/githubState";
+import { createGitHubState, FULL_FETCHES_PER_MINUTE, MIN_BACKOFF_MS, REPO_TTL_MS } from "../server/githubState";
 import type { PullRequest, RepoSlug } from "../types";
 
 const repos = (n: number) => Array.from({ length: n }, (_, i) => `org/repo-${String(i).padStart(3, "0")}` as RepoSlug);
@@ -113,13 +114,31 @@ const rawPr = (id: string, repo: string, extra: Record<string, unknown> = {}) =>
 });
 
 function fakeGitHub(opts: { remaining?: number; queueRepos?: string[] } = {}) {
-  const calls = { viewer: 0, pulls: [] as string[], queues: [] as string[][], search: [] as string[], details: [] as string[][] };
+  const calls = { total: 0, viewer: 0, pulls: [] as string[], queues: [] as string[][], search: [] as string[], details: [] as string[][] };
   // Per repo, the PRs GitHub "has": changed by tests to simulate activity.
   const prs = new Map<string, ReturnType<typeof rawPr>[]>();
   const changed: ReturnType<typeof rawPr>[] = [];
   const failPulls = new Set<string>();
+  /**
+   * `viewer`: "partial" answers without the user; "rate-limited" refuses like GitHub's GraphQL RATE_LIMITED.
+   * `everything`: every call is refused, as GraphQL RATE_LIMITED or as a 403 secondary limit.
+   */
+  const fail: { viewer?: "partial" | "rate-limited" | null; everything?: "rate-limited" | "secondary" | null; retryAfter?: number } = {};
+  const graphqlRateLimited = () =>
+    new GraphqlResponseError({ method: "POST", url: "/graphql" }, { "retry-after": String(fail.retryAfter ?? 120) }, {
+      data: null,
+      errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded for user ID 1." }],
+    } as never);
   const rateLimit = () => ({ remaining: opts.remaining ?? 4000, limit: 5000, resetAt: "2026-12-04T13:00:00Z" });
   const client = (async (query: string, vars: Record<string, unknown> = {}) => {
+    calls.total++;
+    if (fail.everything === "rate-limited") throw graphqlRateLimited();
+    if (fail.everything === "secondary") {
+      throw Object.assign(new Error("You have exceeded a secondary rate limit. Please wait a few minutes before you try again."), {
+        status: 403,
+        response: { headers: { "retry-after": String(fail.retryAfter ?? 120) }, data: {} },
+      });
+    }
     if ("q" in vars) {
       calls.search.push(String(vars.q));
       const nodes = changed.filter((p) => String(vars.q).includes(`repo:${p.repository.nameWithOwner}`));
@@ -134,6 +153,8 @@ function fakeGitHub(opts: { remaining?: number; queueRepos?: string[] } = {}) {
     if (!("o0" in vars)) {
       if ("org0" in vars) return {};
       calls.viewer++;
+      if (fail.viewer === "rate-limited") throw graphqlRateLimited();
+      if (fail.viewer === "partial") return { rateLimit: rateLimit() };
       return { viewer: { login: "me", avatarUrl: "", name: null }, rateLimit: rateLimit() };
     }
     const batch = Object.keys(vars)
@@ -150,13 +171,14 @@ function fakeGitHub(opts: { remaining?: number; queueRepos?: string[] } = {}) {
     if (failPulls.has(batch[0])) throw Object.assign(new Error("HTTP 502"), { status: 502 });
     return { r0: { pullRequests: { nodes: prs.get(batch[0]) ?? [] }, merged: { nodes: [] } }, rateLimit: rateLimit() };
   }) as unknown as GitHubClient;
-  return { client, calls, prs, changed, failPulls };
+  return { client, calls, prs, changed, failPulls, fail };
 }
 
-function harness(opts: Parameters<typeof fakeGitHub>[0] = {}) {
+/** `fullFetchesPerMinute` defaults high here so tests about other behavior can load many repos at once. */
+function harness(opts: Parameters<typeof fakeGitHub>[0] & { fullFetchesPerMinute?: number } = {}) {
   const gh = fakeGitHub(opts);
   let t = T0;
-  const state = createGitHubState({ now: () => t, clientFor: () => gh.client });
+  const state = createGitHubState({ now: () => t, clientFor: () => gh.client, fullFetchesPerMinute: opts.fullFetchesPerMinute ?? 1000 });
   return { ...gh, state, advance: (ms: number) => (t += ms) };
 }
 
@@ -252,5 +274,136 @@ describe("server GitHub state", () => {
     expect(cached.pulls).toEqual(first.pulls);
     await h.state.getPulls("tok", repos(5), { force: true });
     expect(h.calls.search).toHaveLength(1);
+  });
+
+  it("a viewer failure still returns the repo data, with the last viewer or null", async () => {
+    const h = harness();
+    const all = repos(3);
+    h.prs.set(all[1], [rawPr("p1", all[1])]);
+    h.fail.viewer = "partial";
+    const cold = await h.state.getPulls("tok", all);
+    expect(cold.viewer).toBeNull();
+    expect(cold.pulls.map((p) => p.id)).toEqual(["p1"]);
+    expect(cold.errors).toEqual([expect.stringContaining("Couldn't load your GitHub profile")]);
+
+    h.fail.viewer = null;
+    h.advance(REPO_TTL_MS);
+    expect((await h.state.getPulls("tok", all)).viewer?.login).toBe("me");
+
+    // Long past the viewer TTL, GitHub fails again: the last viewer is reused, quietly.
+    h.fail.viewer = "partial";
+    h.advance(10 * 60_000);
+    const later = await h.state.getPulls("tok", all);
+    expect(later.viewer?.login).toBe("me");
+    expect(later.errors).toEqual([]);
+  });
+
+  it.each(["rate-limited", "secondary"] as const)("backs off after a %s refusal: cached data, no GitHub calls (even forced) until it expires", async (kind) => {
+    const h = harness();
+    const all = repos(4);
+    h.prs.set(all[0], [rawPr("p1", all[0])]);
+    const first = await h.state.getPulls("tok", all);
+    expect(first.rateLimited).toBe(false);
+
+    h.fail.everything = kind;
+    h.fail.retryAfter = 120;
+    h.advance(REPO_TTL_MS);
+    const limited = await h.state.getPulls("tok", all, { force: true });
+    expect(limited.rateLimited).toBe(true);
+    expect(limited.resumesAt).toBe(new Date(T0 + REPO_TTL_MS + 120_000).toISOString());
+    expect(limited.viewer?.login).toBe("me");
+    expect(limited.pulls.map((p) => p.id)).toEqual(["p1"]);
+    expect(limited.errors).toEqual([]);
+
+    const calls = h.calls.total;
+    for (let i = 0; i < 10; i++) {
+      h.advance(10_000);
+      await h.state.getPulls("tok", all, { force: i % 2 === 0 });
+      await h.state.getQueues("tok", all, { force: true });
+    }
+    expect(h.calls.total).toBe(calls);
+
+    h.fail.everything = null;
+    h.advance(30_000); // past retry-after
+    const resumed = await h.state.getPulls("tok", all);
+    expect(h.calls.total).toBeGreaterThan(calls);
+    expect(resumed.rateLimited).toBe(false);
+    expect(resumed.resumesAt).toBeNull();
+  });
+
+  it("backs off at least a minute, and a rate-limited viewer alone triggers it", async () => {
+    const h = harness();
+    h.fail.viewer = "rate-limited";
+    h.fail.retryAfter = 5;
+    const res = await h.state.getPulls("tok", repos(2));
+    expect(res.viewer).toBeNull();
+    expect(res.rateLimited).toBe(true);
+    expect(res.errors).toEqual([]); // the banner explains it; no viewer error
+    expect(res.resumesAt).toBe(new Date(T0 + MIN_BACKOFF_MS).toISOString());
+  });
+
+  it("spreads a cold start with 120 repos over several minutes", async () => {
+    const h = harness({ fullFetchesPerMinute: FULL_FETCHES_PER_MINUTE });
+    const all = repos(120);
+    const pending: number[] = [];
+    const fullAt: number[] = [];
+    let elapsed = 0;
+    for (; elapsed <= 15 * 60_000; elapsed += 10_000) {
+      const before = h.calls.pulls.length;
+      const res = await h.state.getPulls("tok", all);
+      for (let i = before; i < h.calls.pulls.length; i++) fullAt.push(elapsed);
+      pending.push(res.pending ?? 0);
+      if (!res.pending) break;
+      h.advance(10_000);
+    }
+    expect(pending[0]).toBe(120 - FULL_FETCHES_PER_MINUTE);
+    expect(new Set(h.calls.pulls).size).toBe(120);
+    expect(elapsed).toBeGreaterThanOrEqual(5 * 60_000);
+    // No rolling minute ever holds more than the allowance.
+    for (const start of fullAt) expect(fullAt.filter((t) => t >= start && t < start + 60_000).length).toBeLessThanOrEqual(FULL_FETCHES_PER_MINUTE);
+  });
+
+  it("backs off a repo that keeps failing instead of re-fetching it on every request", async () => {
+    const h = harness();
+    const all = repos(2);
+    h.failPulls.add(all[0]);
+    for (let i = 0; i < 10; i++) {
+      await h.state.getPulls("tok", all);
+      h.advance(REPO_TTL_MS);
+    }
+    // 10 minutes of polling: tries at 0, +1, +3 and +7 min (60s, then doubling).
+    expect(h.calls.pulls.filter((r) => r === all[0])).toHaveLength(4);
+  });
+});
+
+describe("rate-limit detection", () => {
+  it("recognises GraphQL RATE_LIMITED and 403/429 secondary limits, not other 403s", () => {
+    const gql = new GraphqlResponseError({ method: "POST", url: "/graphql" }, { "retry-after": "30" }, {
+      data: null,
+      errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }],
+    } as never);
+    expect(asRateLimited(gql)?.retryAfterMs).toBe(30_000);
+    const secondary = Object.assign(new Error("You have exceeded a secondary rate limit"), { status: 403, response: { headers: {} } });
+    expect(asRateLimited(secondary)).not.toBeNull();
+    const primary = Object.assign(new Error("API rate limit exceeded"), { status: 403, response: { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1800000000" } } });
+    expect(asRateLimited(primary)?.resetAt).toBe(1_800_000_000_000);
+    expect(asRateLimited(Object.assign(new Error("Too many"), { status: 429 }))).not.toBeNull();
+    expect(asRateLimited(Object.assign(new Error("Resource not accessible by integration"), { status: 403, response: { headers: {} } }))).toBeNull();
+    expect(asRateLimited(Object.assign(new Error("Bad gateway"), { status: 502 }))).toBeNull();
+  });
+});
+
+describe("client polling", async () => {
+  const { nextPoll } = await import("../../hooks/useGitHubData");
+  const none = { rateLimit: null, limitedUntil: null, pending: 0 };
+
+  it("waits out a rate-limit refusal, then resumes; polls faster while repos are pending", () => {
+    expect(nextPoll(60_000, none, "pulls", T0)).toBe(60_000);
+    expect(nextPoll(60_000, { ...none, limitedUntil: T0 + 5 * 60_000 }, "pulls", T0)).toBe(5 * 60_000 + 2_000);
+    expect(nextPoll(60_000, { ...none, limitedUntil: T0 - 1 }, "pulls", T0)).toBe(60_000);
+    expect(nextPoll(60_000, { ...none, pending: 40 }, "pulls", T0)).toBe(10_000);
+    expect(nextPoll(30_000, { ...none, pending: 40 }, "queues", T0)).toBe(30_000);
+    const low: RateLimit = { remaining: 10, limit: 5000, resetAt: "2026-12-04T13:00:00Z" };
+    expect(nextPoll(60_000, { ...none, rateLimit: low, pending: 40 }, "pulls", T0)).toBe(false);
   });
 });

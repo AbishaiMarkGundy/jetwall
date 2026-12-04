@@ -8,7 +8,8 @@ import { SECTION_ORDER, triage } from "../triage";
 describe("demo data", () => {
   it("fills every triage section", async () => {
     resetDemo();
-    const { viewer, pulls } = await demoPulls();
+    const { viewer: v, pulls } = await demoPulls();
+    const viewer = v!;
     const t = triage(pulls, viewer);
     for (const s of SECTION_ORDER) expect(t[s].length, s).toBeGreaterThan(0);
   });
@@ -37,7 +38,7 @@ describe("demo data", () => {
   it("produces nudges and insights", async () => {
     resetDemo();
     const { viewer, pulls } = await demoPulls();
-    expect(pulls.filter((p) => suggestNudge(p, viewer)).length).toBeGreaterThan(5);
+    expect(pulls.filter((p) => suggestNudge(p, viewer!)).length).toBeGreaterThan(5);
     expect(Array.isArray(dueNudges(pulls, DEFAULT_SLA))).toBe(true);
     const { merged } = await demoHistory(30);
     const r = computeInsights(merged, 30);

@@ -85,9 +85,61 @@ function repoVars(repos: readonly RepoSlug[]) {
 }
 
 /**
+ * GitHub refused the request for rate-limit reasons: the primary hourly budget
+ * (GraphQL `RATE_LIMITED`) or a secondary/per-minute limit (HTTP 403/429). Callers
+ * should back off rather than retry. `retryAfterMs` comes from `retry-after`;
+ * `resetAt` (epoch ms) from `x-ratelimit-reset` or the query's `rateLimit`.
+ */
+export class RateLimitedError extends Error {
+  constructor(
+    message: string,
+    public retryAfterMs: number | null,
+    public resetAt: number | null,
+  ) {
+    super(message);
+    this.name = "RateLimitedError";
+  }
+}
+
+const RATE_LIMIT_RE = /rate limit/i;
+
+function header(headers: unknown, name: string): string | null {
+  const v = (headers as Record<string, unknown> | undefined)?.[name];
+  return v === undefined || v === null ? null : String(v);
+}
+
+function rateLimitedFrom(err: unknown, headers: unknown, data: unknown): RateLimitedError {
+  const retryAfter = Number(header(headers, "retry-after"));
+  const reset = Number(header(headers, "x-ratelimit-reset"));
+  const fromQuery = readRateLimit(data);
+  const resetAt =
+    header(headers, "x-ratelimit-remaining") === "0" && reset > 0 ? reset * 1000 : fromQuery && fromQuery.remaining === 0 ? Date.parse(fromQuery.resetAt) : null;
+  const message = err instanceof Error ? err.message : String(err);
+  return new RateLimitedError(message, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null, Number.isFinite(resetAt) ? resetAt : null);
+}
+
+/** The rate-limit error hidden in a GraphQL or HTTP failure, if that's what it is. */
+export function asRateLimited(err: unknown): RateLimitedError | null {
+  if (err instanceof RateLimitedError) return err;
+  if (err instanceof GraphqlResponseError) {
+    const limited = err.errors?.some((e) => (e as { type?: string }).type === "RATE_LIMITED" || RATE_LIMIT_RE.test(e.message));
+    return limited ? rateLimitedFrom(err, err.headers, err.data) : null;
+  }
+  const status = Number(statusOf(err));
+  if (status !== 403 && status !== 429) return null;
+  const headers = (err as { response?: { headers?: unknown } }).response?.headers;
+  const message = err instanceof Error ? err.message : "";
+  if (status === 429 || header(headers, "retry-after") || header(headers, "x-ratelimit-remaining") === "0" || RATE_LIMIT_RE.test(message)) {
+    return rateLimitedFrom(err, headers, (err as { response?: { data?: unknown } }).response?.data);
+  }
+  return null;
+}
+
+/**
  * Run a query and keep whatever data came back: GitHub returns partial data plus
  * errors when e.g. one repo is inaccessible. We surface those errors per repo
  * instead of failing the whole inbox. Also reads the token's rate-limit budget.
+ * Rate-limit refusals throw RateLimitedError.
  */
 async function partial(client: GitHubClient, query: string, vars: Record<string, unknown>) {
   let data: any;
@@ -95,6 +147,8 @@ async function partial(client: GitHubClient, query: string, vars: Record<string,
   try {
     data = await client(query, vars);
   } catch (err) {
+    const limited = asRateLimited(err);
+    if (limited) throw limited;
     if (!(err instanceof GraphqlResponseError)) throw err;
     data = err.data ?? {};
     errors = err.errors?.map((e) => e.message) ?? [err.message];
@@ -102,24 +156,43 @@ async function partial(client: GitHubClient, query: string, vars: Record<string,
   return { data, errors, rateLimit: readRateLimit(data) };
 }
 
-const statusOf = (e: unknown) => (e as { status?: unknown })?.status;
+function statusOf(e: unknown) {
+  return (e as { status?: unknown })?.status;
+}
 
 /**
  * Runs per-item GitHub calls through the pool. A GitHub-side failure (5xx, e.g. a
  * 502 timeout on a very busy repo) costs only that item and is reported in
- * `errors`; anything else (auth, network) still throws.
+ * `errors`. A rate-limit refusal stops the run: items not yet started are skipped,
+ * and it's returned as `rateLimited` (with `limitedAt[i]` marking the items it
+ * cost) so callers can back off. Anything else (auth, network) still throws.
  */
 async function pooled<T, R>(items: readonly T[], fn: (item: T) => Promise<R>, describe: (item: T) => string) {
-  const settled = await pool(items, GITHUB_CONCURRENCY, fn);
-  const fatal = settled.find((r): r is PromiseRejectedResult => r.status === "rejected" && !(Number(statusOf(r.reason)) >= 500));
+  let rateLimited: RateLimitedError | null = null;
+  const settled = await pool(items, GITHUB_CONCURRENCY, async (item) => {
+    if (rateLimited) throw rateLimited;
+    try {
+      return await fn(item);
+    } catch (err) {
+      const limited = asRateLimited(err);
+      if (limited) throw (rateLimited ??= limited);
+      throw err;
+    }
+  });
+  const limitedAt = settled.map((r) => r.status === "rejected" && r.reason instanceof RateLimitedError);
+  const fatal = settled.find((r, i): r is PromiseRejectedResult => r.status === "rejected" && !limitedAt[i] && !(Number(statusOf(r.reason)) >= 500));
   if (fatal) throw fatal.reason;
   const errorsAt = settled.map((r, i) =>
-    r.status === "rejected" ? `GitHub couldn't load ${describe(items[i])} in time (HTTP ${statusOf(r.reason)}). Very busy repos can time out; try refreshing.` : null,
+    r.status === "rejected" && !limitedAt[i]
+      ? `GitHub couldn't load ${describe(items[i])} in time (HTTP ${statusOf(r.reason)}). Very busy repos can time out; try refreshing.`
+      : null,
   );
   return {
     values: settled.map((r) => (r.status === "fulfilled" ? r.value : null)),
     errorsAt,
     errors: errorsAt.filter((e): e is string => e !== null),
+    limitedAt,
+    rateLimited: rateLimited as RateLimitedError | null,
   };
 }
 
@@ -132,7 +205,7 @@ function repoLookup(repos: readonly RepoSlug[]) {
 export async function fetchViewer(client: GitHubClient, owners: string[]): Promise<Viewer & { rateLimit: RateLimit | null }> {
   const { data: me, rateLimit } = await partial(client, VIEWER_QUERY, {});
   const viewer = me?.viewer;
-  if (!viewer) throw new Error("GitHub didn't return the signed-in user");
+  if (!viewer) throw new ViewerUnavailableError("GitHub didn't return the signed-in user");
   const orgs = [...new Set(owners)].slice(0, 15);
   let teams: string[] = [];
   let rl = rateLimit;
@@ -162,7 +235,7 @@ export interface RepoPulls {
 export async function fetchRepoPulls(client: GitHubClient, repos: readonly RepoSlug[]) {
   let rateLimit: RateLimit | null = null;
   const graphErrors: string[][] = repos.map(() => []);
-  const { values, errorsAt } = await pooled(
+  const { values, errorsAt, limitedAt, rateLimited } = await pooled(
     repos.map((repo, i) => ({ repo, i })),
     async ({ repo, i }) => {
       const r = await partial(client, buildPullsQuery(1), repoVars([repo]));
@@ -176,29 +249,56 @@ export async function fetchRepoPulls(client: GitHubClient, repos: readonly RepoS
     ({ repo }) => repo,
   );
   const errorsByRepo = graphErrors.map((errs, i) => (errorsAt[i] ? [...errs, errorsAt[i]] : errs));
-  return { byRepo: values, errorsByRepo, errors: errorsByRepo.flat(), rateLimit: rateLimit as RateLimit | null };
+  return { byRepo: values, errorsByRepo, errors: errorsByRepo.flat(), limitedAt, rateLimited, rateLimit: rateLimit as RateLimit | null };
 }
 
+/** One-shot fetch (cron nudges, digests): no cache. A viewer failure doesn't drop the PRs. */
 export async function fetchScopedPullRequests(client: GitHubClient, repos: RepoSlug[]): Promise<PullsPayload> {
-  const [{ rateLimit: viewerRate, ...viewer }, res] = await Promise.all([
-    fetchViewer(client, repos.map((r) => r.split("/")[0])),
-    repos.length ? fetchRepoPulls(client, repos) : Promise.resolve({ byRepo: [], errorsByRepo: [], errors: [], rateLimit: null }),
+  const [viewerRes, res] = await Promise.all([
+    fetchViewer(client, repos.map((r) => r.split("/")[0])).then(
+      (v) => ({ ok: true as const, v }),
+      (err: unknown) => ({ ok: false as const, err }),
+    ),
+    repos.length
+      ? fetchRepoPulls(client, repos)
+      : Promise.resolve({ byRepo: [], errorsByRepo: [], errors: [], limitedAt: [], rateLimited: null, rateLimit: null }),
   ]);
+  const errors = [...res.errors];
+  if (res.rateLimited) errors.push(`GitHub rate limit hit; some repos weren't loaded. ${res.rateLimited.message}`);
+  let viewer: Viewer | null = null;
+  let rateLimit = res.rateLimit;
+  if (viewerRes.ok) {
+    const { rateLimit: viewerRate, ...v } = viewerRes.v;
+    viewer = v;
+    rateLimit = mergeRateLimit(viewerRate, rateLimit);
+  } else {
+    if (!asRateLimited(viewerRes.err) && !(viewerRes.err instanceof ViewerUnavailableError)) throw viewerRes.err;
+    errors.push(viewerError(viewerRes.err));
+  }
   return {
     viewer,
     pulls: res.byRepo.flatMap((r) => r?.pulls ?? []),
     recentlyMerged: res.byRepo.flatMap((r) => r?.merged ?? []),
-    errors: res.errors,
-    rateLimit: mergeRateLimit(viewerRate, res.rateLimit),
+    errors,
+    rateLimit,
+    rateLimited: !!res.rateLimited || !!asRateLimited(viewerRes.ok ? null : viewerRes.err),
   };
 }
 
-export async function fetchRepoMergeQueues(client: GitHubClient, repos: RepoSlug[]): Promise<QueuesPayload> {
+/** GitHub answered without the signed-in user (e.g. a partial response). */
+export class ViewerUnavailableError extends Error {}
+
+/** The `errors` entry for a viewer that couldn't be loaded. */
+export function viewerError(err: unknown): string {
+  return `Couldn't load your GitHub profile (${err instanceof Error ? err.message : String(err)}). "Mine" and nudge suggestions are unavailable until it loads.`;
+}
+
+export async function fetchRepoMergeQueues(client: GitHubClient, repos: RepoSlug[]): Promise<QueuesPayload & { rateLimitedError?: RateLimitedError | null }> {
   if (!repos.length) return { queues: [], errors: [], rateLimit: null };
   let rateLimit: RateLimit | null = null;
   const errors: string[] = [];
   const batches = chunks(repos, QUEUE_BATCH);
-  const { values, errors: failed } = await pooled(
+  const { values, errors: failed, rateLimited } = await pooled(
     batches,
     async (batch) => {
       const r = await partial(client, buildQueuesQuery(batch.length), repoVars(batch));
@@ -208,7 +308,7 @@ export async function fetchRepoMergeQueues(client: GitHubClient, repos: RepoSlug
     },
     (batch) => batch.join(", "),
   );
-  return { queues: values.flatMap((v) => v ?? []), errors: [...errors, ...failed], rateLimit };
+  return { queues: values.flatMap((v) => v ?? []), errors: [...errors, ...failed], rateLimit, rateLimited: !!rateLimited, rateLimitedError: rateLimited };
 }
 
 /**
@@ -222,7 +322,7 @@ export async function searchChangedPulls(client: GitHubClient, repos: readonly R
   const needFull = new Set<RepoSlug>();
   const toRepo = repoLookup(repos);
   const searches = changedPullsSearches(repos, since);
-  const { values } = await pooled(
+  const { values, limitedAt, rateLimited } = await pooled(
     searches,
     async ({ q, repos: group }) => {
       const found: PullChange[] = [];
@@ -248,8 +348,10 @@ export async function searchChangedPulls(client: GitHubClient, repos: readonly R
     },
     ({ repos: group }) => group.join(", "),
   );
-  values.forEach((v, i) => v === null && searches[i].repos.forEach((repo) => needFull.add(repo)));
-  return { changes: values.flatMap((v) => v ?? []), needFull, errors, rateLimit: rateLimit as RateLimit | null };
+  // Repos whose search was cut short by a rate limit weren't checked: neither changed nor needing a full fetch.
+  const unchecked = new Set<RepoSlug>(searches.flatMap((x, i) => (limitedAt[i] ? x.repos : [])));
+  values.forEach((v, i) => v === null && !limitedAt[i] && searches[i].repos.forEach((repo) => needFull.add(repo)));
+  return { changes: values.flatMap((v) => v ?? []), needFull, unchecked, errors, rateLimited, rateLimit: rateLimit as RateLimit | null };
 }
 
 /** Incremental refresh, step 2: full details for specific PRs, DETAILS_BATCH per request. */
@@ -258,7 +360,7 @@ export async function fetchPullDetails(client: GitHubClient, ids: readonly strin
   const errors: string[] = [];
   const toRepo = repoLookup(repos);
   const details = new Map<string, PullChange>();
-  const { errors: failed } = await pooled(
+  const { errors: failed, rateLimited } = await pooled(
     chunks(ids, DETAILS_BATCH),
     async (batch) => {
       const r = await partial(client, PULL_DETAILS_QUERY, { ids: batch });
@@ -272,7 +374,7 @@ export async function fetchPullDetails(client: GitHubClient, ids: readonly strin
     },
     (batch) => `${batch.length} pull requests`,
   );
-  return { details, errors: [...errors, ...failed], rateLimit: rateLimit as RateLimit | null };
+  return { details, errors: [...errors, ...failed], rateLimited, rateLimit: rateLimit as RateLimit | null };
 }
 
 export async function fetchMergedHistory(
@@ -287,7 +389,7 @@ export async function fetchMergedHistory(
   const merged: MergedPullRequest[] = [];
   let rateLimit: RateLimit | null = null;
   // One search per repo keeps each result set under GitHub's 1000-hit cap.
-  const { errors: failed } = await pooled(
+  const { errors: failed, rateLimited } = await pooled(
     repos,
     async (repo) => {
       let after: string | null = null;
@@ -311,7 +413,7 @@ export async function fetchMergedHistory(
     (repo) => repo,
   );
   merged.sort((a, b) => a.mergedAt.localeCompare(b.mergedAt));
-  return { merged: merged.filter((m) => { const t = Date.parse(m.mergedAt); return t >= from && t <= to; }), errors: [...errors, ...failed], rateLimit };
+  return { merged: merged.filter((m) => { const t = Date.parse(m.mergedAt); return t >= from && t <= to; }), errors: [...errors, ...failed, ...(rateLimited ? ["GitHub rate limit hit; history is incomplete. Try again in a few minutes."] : [])], rateLimit, rateLimited: !!rateLimited };
 }
 
 export type QueueAction = "enqueue" | "dequeue" | "merge" | "ready_for_review" | "convert_to_draft";
