@@ -1,6 +1,17 @@
-import type { Team } from "./config";
+import { parseTeam, type Team } from "./config";
 
-export type RegistryBackend = "github" | "file" | "none";
+/** What browsers see instead of a stored team webhook URL. */
+export const REDACTED_WEBHOOK = "(set on server)";
+
+/** Parse a team sent by a browser, keeping the redacted-webhook placeholder
+ * (so saving a team doesn't erase a webhook the browser never saw). */
+export function parseIncomingTeam(raw: unknown): Team | null {
+  const team = parseTeam(raw);
+  if (team && (raw as { slackWebhookUrl?: unknown } | null)?.slackWebhookUrl === REDACTED_WEBHOOK) team.slackWebhookUrl = REDACTED_WEBHOOK;
+  return team;
+}
+
+export type RegistryBackend = "kubernetes" | "file" | "none";
 export type ProposalKind = "create" | "update" | "delete";
 
 export interface TeamProposal {
@@ -12,20 +23,16 @@ export interface TeamProposal {
   note: string;
   proposedBy: string;
   proposedAt: string;
-  /** GitHub backend: the pull request that carries this proposal. */
-  url?: string;
-  number?: number;
 }
 
 export interface TeamRegistryPayload {
   backend: RegistryBackend;
   teams: Team[];
   proposals: TeamProposal[];
-  /** May save directly and approve/reject others' proposals (file backend). */
+  /** May save directly and approve/reject others' proposals (JETWALL_ADMINS). */
   canApprove: boolean;
-  /** Human-readable location: "acme/jetwall-config:jetwall/teams.json" or a path. */
+  /** Human-readable location: "secret jetwall/jetwall-teams" or a file path. */
   location: string | null;
-  url: string | null;
   error?: string;
 }
 

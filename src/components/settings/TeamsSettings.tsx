@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, ChevronDown, ChevronRight, Copy, Download, ExternalLink, Eye, GitPullRequest, Plus, Save, Send, Trash2, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, Download, Eye, GitPullRequest, Plus, Save, Send, Trash2, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useHistory, usePulls, useTeamMembersImport } from "@/hooks/useGitHubData";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
@@ -52,7 +52,7 @@ export function TeamsSettings() {
   const history = useHistory(30);
   const toast = useToast();
   const usingDemoTeams = config.demoMode && !config.teams.length && !(sharedTeams && registry?.teams.length);
-  const canApply = sharedTeams && registry?.backend === "file" && !!registry?.canApprove;
+  const canApply = sharedTeams && !!registry?.canApprove;
 
   const submit = async (kind: ProposalKind, team: Team, apply: boolean) => {
     setBusy(team.id);
@@ -70,7 +70,7 @@ export function TeamsSettings() {
       refetchRegistry();
       toast(apply
         ? { tone: "ok", title: kind === "delete" ? `Deleted ${team.name}` : `Saved ${team.name}` }
-        : { tone: "ok", title: "Proposal sent", body: j.proposal?.url ? "Opened a pull request for review" : "An approver can accept it in Settings → Teams" });
+        : { tone: "ok", title: "Proposal sent", body: "An approver can accept it in Settings → Teams" });
     } catch (e) {
       toast({ tone: "warn", title: "Couldn't save the team", body: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -266,7 +266,7 @@ export function TeamsSettings() {
                         </Button>
                       )}
                       <Button tone={canApply ? "ghost" : "cyan"} type="button" disabled={busy === t.id} onClick={() => void submit(isNew(t.id) ? "create" : "update", t, false)}>
-                        <GitPullRequest className="size-3.5" /> {registry?.backend === "github" ? "Propose (opens a PR)" : "Propose for review"}
+                        <GitPullRequest className="size-3.5" /> Propose for review
                       </Button>
                       <Button type="button" onClick={() => {
                         setCreated((c) => c.filter((x) => x.id !== t.id));
@@ -362,7 +362,7 @@ function StoreBanner({ registry }: { registry: TeamRegistryPayload | null }) {
   if (registry.backend === "none") {
     return (
       <div className="rounded-shape border border-line bg-panel-2/50 px-3 py-2 text-[11px] text-sub/80">
-        Teams are saved in this browser only. To share them and keep them across restarts, set <code className="font-mono">JETWALL_CONFIG_REPO</code> (a GitHub repo; changes become pull requests) or <code className="font-mono">JETWALL_DATA_DIR</code> (a persistent volume).
+        Teams are saved in this browser only (<code className="font-mono">JETWALL_TEAM_STORE=none</code>). Remove that setting to share teams with everyone on this instance.
       </div>
     );
   }
@@ -370,10 +370,10 @@ function StoreBanner({ registry }: { registry: TeamRegistryPayload | null }) {
     <div className="flex flex-wrap items-center gap-2 rounded-shape border border-line bg-panel-2/50 px-3 py-2 text-[11px] text-sub/80">
       <span>
         Shared with everyone on this instance · stored in{" "}
-        {registry.url ? <a href={registry.url} target="_blank" rel="noreferrer" className="font-mono text-wall hover:underline">{registry.location}</a> : <span className="font-mono text-ink">{registry.location}</span>}
+        <span className="font-mono text-ink">{registry.location}</span>
       </span>
       <span className="ml-auto text-mute">
-        {registry.backend === "github" ? "Changes are proposed as pull requests and applied when merged." : registry.canApprove ? "You can save directly and approve proposals." : "Your changes are proposed for an approver to accept."}
+        {registry.canApprove ? "You can save directly and approve proposals." : "Your changes are proposed for an approver to accept."}
       </span>
     </div>
   );
@@ -402,7 +402,6 @@ function Proposals({ registry, teams, onDone }: { registry: TeamRegistryPayload;
       setBusy(null);
     }
   };
-  const github = registry.backend === "github";
   return (
     <div className="rounded-shape border border-clu/40">
       <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-xs font-semibold text-ink">
@@ -424,11 +423,10 @@ function Proposals({ registry, teams, onDone }: { registry: TeamRegistryPayload;
               {p.note && <p className="mt-1 text-sub/70 italic">“{p.note}”</p>}
             </div>
             <div className="flex shrink-0 gap-2">
-              {p.url && <a href={p.url} target="_blank" rel="noreferrer"><Button size="xs" type="button"><ExternalLink className="size-3" /> PR #{p.number}</Button></a>}
-              {(github || registry.canApprove) && (
+              {registry.canApprove && (
                 <>
                   <Button size="xs" tone="emerald" type="button" disabled={busy === p.id} onClick={() => void decide(p.id, "approve")}>
-                    <Check className="size-3" /> {github ? "Approve & merge" : "Approve"}
+                    <Check className="size-3" /> Approve
                   </Button>
                   <Button size="xs" tone="danger" type="button" disabled={busy === p.id} onClick={() => void decide(p.id, "reject")}>
                     <X className="size-3" /> Reject

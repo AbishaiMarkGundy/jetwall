@@ -1,8 +1,9 @@
 import "server-only";
 import { parseTeam, type Team } from "@/lib/config";
-import type { ProposalKind, RegistryBackend, TeamProposal, TeamRegistryPayload } from "@/lib/teamRegistry";
-import { fileBackend } from "./file";
-import { githubBackend } from "./github";
+import { REDACTED_WEBHOOK, type ProposalKind, type RegistryBackend, type TeamProposal, type TeamRegistryPayload } from "@/lib/teamRegistry";
+import { fileStorage } from "./file";
+import { canUseInCluster, inClusterNamespace, inClusterRequest, kubernetesStorage } from "./kubernetes";
+import { docBackend } from "./store";
 
 export interface Actor {
   login: string;
@@ -13,27 +14,39 @@ export interface Actor {
 export interface Backend {
   kind: RegistryBackend;
   location: string;
-  url: string | null;
   read(actor: Actor | null): Promise<{ teams: Team[]; proposals: TeamProposal[] }>;
   propose(actor: Actor, p: { kind: ProposalKind; teamId: string; team: Team; note: string }): Promise<TeamProposal>;
-  /** Save immediately (file backend, approvers only). */
-  apply?(actor: Actor, p: { kind: ProposalKind; teamId: string; team: Team; note: string }): Promise<void>;
+  /** Save immediately (approvers only). */
+  apply(actor: Actor, p: { kind: ProposalKind; teamId: string; team: Team; note: string }): Promise<void>;
   decide(actor: Actor, id: string, decision: "approve" | "reject"): Promise<void>;
 }
 
+let cached: { key: string; backend: Backend | null } | null = null;
+
 /**
- * Where shared teams live, in priority order:
- *  1. JETWALL_CONFIG_REPO=owner/repo  → a JSON file in a GitHub repo; proposals are PRs.
- *     Survives restarts, works with any number of replicas, full review history.
- *  2. JETWALL_DATA_DIR=/data          → a JSON file on disk (a PVC in Kubernetes).
- *  3. Local runs (not in Kubernetes)  → ./.jetwall/teams.json
- *  Otherwise teams stay in each browser (and JETWALL_CONFIG seeds them, read-only).
+ * Where shared teams live: inside each organization's own deployment.
+ *  - Kubernetes: a Secret in the app's namespace, read/written via the API
+ *    (JETWALL_TEAM_SECRET, default "jetwall-teams"). Chosen automatically in-cluster.
+ *  - Everywhere else: a JSON file in JETWALL_DATA_DIR (default ./.jetwall).
+ *  JETWALL_TEAM_STORE=kubernetes|file|none forces a choice.
  */
 export function registryBackend(): Backend | null {
-  const repo = process.env.JETWALL_CONFIG_REPO?.trim();
-  if (repo) return githubBackend(repo, process.env.JETWALL_CONFIG_PATH?.trim() || "jetwall/teams.json", process.env.JETWALL_CONFIG_BRANCH?.trim() || null);
-  const dir = process.env.JETWALL_DATA_DIR?.trim() || (process.env.KUBERNETES_SERVICE_HOST ? "" : ".jetwall");
-  return dir ? fileBackend(dir) : null;
+  const forced = process.env.JETWALL_TEAM_STORE?.trim().toLowerCase();
+  const key = `${forced}|${process.env.JETWALL_DATA_DIR}|${process.env.JETWALL_TEAM_SECRET}`;
+  if (cached?.key === key) return cached.backend;
+  let backend: Backend | null = null;
+  if (forced === "none") backend = null;
+  else if (forced === "kubernetes" || (!forced && canUseInCluster())) {
+    backend = docBackend(kubernetesStorage({
+      namespace: inClusterNamespace(),
+      name: process.env.JETWALL_TEAM_SECRET?.trim() || "jetwall-teams",
+      request: inClusterRequest(),
+    }));
+  } else {
+    backend = docBackend(fileStorage(process.env.JETWALL_DATA_DIR?.trim() || ".jetwall"));
+  }
+  cached = { key, backend };
+  return backend;
 }
 
 /** JETWALL_ADMINS: comma-separated GitHub logins. Empty = everyone may approve. */
@@ -44,7 +57,7 @@ export function isApprover(login: string | null): boolean {
 
 /** Team webhooks are secrets: never sent to browsers or committed to a repo. */
 export function redactTeam(t: Team): Team {
-  return { ...t, slackWebhookUrl: t.slackWebhookUrl ? "(set on server)" : "" };
+  return { ...t, slackWebhookUrl: t.slackWebhookUrl ? REDACTED_WEBHOOK : "" };
 }
 
 export function cleanTeams(v: unknown): Team[] {
@@ -53,19 +66,18 @@ export function cleanTeams(v: unknown): Team[] {
 
 export async function readRegistry(actor: Actor | null): Promise<TeamRegistryPayload> {
   const b = registryBackend();
-  if (!b) return { backend: "none", teams: [], proposals: [], canApprove: false, location: null, url: null };
+  if (!b) return { backend: "none", teams: [], proposals: [], canApprove: false, location: null };
   try {
     const { teams, proposals } = await b.read(actor);
     return {
       backend: b.kind,
       teams: teams.map(redactTeam),
       proposals: proposals.map((p) => ({ ...p, team: redactTeam(p.team) })),
-      canApprove: b.kind === "file" && isApprover(actor?.login ?? null),
+      canApprove: isApprover(actor?.login ?? null),
       location: b.location,
-      url: b.url,
     };
   } catch (err) {
-    return { backend: b.kind, teams: [], proposals: [], canApprove: false, location: b.location, url: b.url, error: err instanceof Error ? err.message : String(err) };
+    return { backend: b.kind, teams: [], proposals: [], canApprove: false, location: b.location, error: err instanceof Error ? err.message : String(err) };
   }
 }
 

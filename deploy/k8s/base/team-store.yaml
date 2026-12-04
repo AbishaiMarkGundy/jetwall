@@ -1,0 +1,17 @@
+# Shared teams + pending proposals for this jetwall instance.
+#
+# The app reads and writes this Secret through the Kubernetes API (see rbac.yaml):
+#   - survives pod restarts, rollouts and node loss (it lives in etcd)
+#   - safe with any number of replicas (every write is compare-and-swap on resourceVersion)
+#   - a Secret, not a ConfigMap, because teams can hold Slack webhook URLs
+#
+# It is shipped WITHOUT `data`, so `kubectl apply -k` never overwrites the teams the
+# app has written. Back up:   kubectl -n <ns> get secret jetwall-teams -o yaml > teams-backup.yaml
+# Note: `kubectl delete -k <overlay>` deletes this Secret (and the teams) too.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: jetwall-teams
+  annotations:
+    jetwall.dev/managed-by-app: "true"
+type: Opaque

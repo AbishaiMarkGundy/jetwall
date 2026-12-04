@@ -9,10 +9,6 @@ resources:
   - namespace.yaml
   - ../../base
   - ingress.yaml
-# Alternative to JETWALL_CONFIG_REPO: keep teams on a PersistentVolume.
-# Runs a single replica (one writer). Remove JETWALL_CONFIG_REPO above if you use it.
-# components:
-#   - ../../components/team-store-pvc
 images:
   - name: ghcr.io/your-org/jetwall
     newName: ghcr.io/your-org/jetwall
@@ -23,12 +19,9 @@ configMapGenerator:
       - AUTH_URL=https://jetwall.example.com
       - JETWALL_APP_URL=https://jetwall.example.com
       - JETWALL_CRON_WINDOW_MINUTES=60
-      # Shared teams (recommended): a JSON file in a GitHub repo. Proposals become
-      # PRs; merging one applies it. Survives restarts, works with many replicas.
-      # GITHUB_TOKEN (secrets.env) needs contents + pull-requests write on this repo.
-      - JETWALL_CONFIG_REPO=your-org/jetwall-config
-      - JETWALL_CONFIG_PATH=jetwall/teams.json
-      # Who may approve proposals in the file-store mode (GitHub mode uses repo permissions).
+      # GitHub logins who may save teams directly and approve teammates' proposals
+      # (comma-separated). Empty = everyone signed in. Teams are stored in the
+      # jetwall-teams Secret in this namespace (see base/team-store.yaml).
       - JETWALL_ADMINS=
     files:
       # Shared team workspace: seeds every teammate's browser and drives the CronJobs.

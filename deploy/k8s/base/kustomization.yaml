@@ -8,6 +8,8 @@ labels:
     includeSelectors: true
 resources:
   - serviceaccount.yaml
+  - rbac.yaml
+  - team-store.yaml
   - deployment.yaml
   - service.yaml
   - cronjobs.yaml

@@ -99,27 +99,31 @@ All configuration lives in your browser (`localStorage`) or in the server enviro
 - **`GITHUB_TOKEN` only (single user or a trusted network).** All requests use this token. Put the app behind your own access control if it isn't localhost.
 
 ### Shared teams that survive restarts
-Teams (members, sprint cadence, WIP limits, Slack channel, notifications) are **shared by everyone** on an instance. Anyone can **propose** a new team or a change; an approver accepts it. Where they're stored:
+Each organization runs **its own** jetwall, and its teams (members, sprint cadence, WIP limits, Slack channel, notifications) are stored **inside that deployment**, shared by everyone who uses it. Anyone can **propose** a new team or a change; an approver (`JETWALL_ADMINS`, or everyone if empty) accepts or rejects it in **Settings → Teams**.
 
-| Store | Set | Survives pod restarts | Replicas | Proposals |
-|---|---|---|---|---|
-| **GitHub repo** (recommended) | `JETWALL_CONFIG_REPO=org/repo` | ✅ it's in git | any | each proposal is a **pull request**; merging it (in jetwall or on GitHub) applies it, so branch protection and CODEOWNERS decide who approves |
-| **File on a volume** | `JETWALL_DATA_DIR=/data` + the `team-store-pvc` Kustomize component | ✅ PersistentVolume | 1 (single writer) | pending in the app; `JETWALL_ADMINS` approve |
-| Local dev | nothing (`./.jetwall/teams.json`) | ✅ on your disk | — | same as file |
-| None (Kubernetes without either) | — | ❌ browser only | — | — |
+| Where jetwall runs | Teams are stored in | Survives restarts | Replicas |
+|---|---|---|---|
+| **Kubernetes** | the `jetwall-teams` **Secret** in its namespace, written through the Kubernetes API | ✅ etcd | any |
+| Docker Compose | `/data/teams.json` on the `jetwall-data` volume | ✅ volume | 1 |
+| `npm run dev` / `npm run local` | `./.jetwall/teams.json` | ✅ disk | 1 |
 
-A ConfigMap (`JETWALL_CONFIG`) is still useful for **read-only defaults** (repos, sections, SLAs), but a ConfigMap can't be written from inside the pod, so it isn't where team edits go. Slack webhook URLs are never written to the repo or sent to browsers.
+**Why a Secret written through the API (not a ConfigMap or a PVC):**
+- A ConfigMap you deploy is **read-only** to the pod, and `kubectl apply` would reset it; teams are edited *in the app*.
+- A PVC is usually ReadWriteOnce, which pins you to **one replica** (ReadWriteMany depends on your storage class), and needs backups of its own.
+- A dedicated Secret lives in **etcd** (so it's in your cluster backups), works with **any number of replicas** (every write is a compare-and-swap on `resourceVersion`, retried on conflict), and can hold the Slack webhook URLs teams may carry. It ships **without data**, so re-running `kubectl apply -k` never wipes it. RBAC (`base/rbac.yaml`) lets the pods `get`/`update` that one Secret and nothing else.
 
-The scheduled jobs (`/api/cron/*`) and **Post digest now** read teams from the same store.
+Back up or move teams: `kubectl -n jetwall get secret jetwall-teams -o yaml > teams-backup.yaml`. `kubectl delete -k <overlay>` removes the Secret too.
 
+A ConfigMap (`JETWALL_CONFIG`) remains the place for **read-only defaults** (repos, sections, SLAs). Slack webhook URLs are never sent to browsers. The scheduled jobs and **Post digest now** read teams from the same store.
 
+### Many users on one instance
 When OAuth is configured, jetwall is multi-user out of the box:
 
 1. **Automatic sign-in.** Any page visit without a session goes straight to GitHub's *Authorize jetwall* screen. There is no login form. Each person clicks **Authorize** once. After that, GitHub signs them in silently on every visit.
 2. **Their token, their view.** Every request runs with the signed-in person's own GitHub token, so they see exactly the repos and PRs *they* can access. "You", "Needs your review", and the board's *Only my PRs* filter are computed for them.
-3. **No shared state.** The server holds no user data. Sessions are stateless encrypted cookies, so any replica can serve anyone. One person signing in, signing out, or changing settings never affects anyone else.
+3. **Nothing personal on the server.** Sessions are stateless encrypted cookies, so any replica can serve anyone. The only shared data is the team list (above); one person signing in, signing out, or changing their own settings never affects anyone else.
 4. **Private caching.** API responses are sent with `Cache-Control: private, no-store` and `Vary: Cookie`, so an ingress or CDN can't serve one user's data to another.
-5. **Personal workspaces.** Each person's repos, sections, and teams are saved in their own browser, keyed by their GitHub login. A newcomer starts from the server's `JETWALL_CONFIG` if one is set. Otherwise they start from the repos they're actually involved in: open PRs they authored or were asked to review, and recent contributions.
+5. **Personal workspaces.** Each person's repos, sections, and remembered views are saved in their own browser, keyed by their GitHub login (teams are shared, see above). A newcomer starts from the server's `JETWALL_CONFIG` if one is set. Otherwise they start from the repos they're actually involved in: open PRs they authored or were asked to review, and recent contributions.
 
 > **Why not the `gh` CLI token?** A website can't read the token that `gh auth login` stored on someone's laptop. The OAuth *Authorize* click is the browser equivalent: same GitHub identity, same permissions, approved by the user.
 >
@@ -137,7 +141,7 @@ The `deploy/k8s` directory contains Kustomize manifests (Kustomize is built into
 - **Stateless Deployment.** 2 replicas, non-root, read-only root filesystem, dropped capabilities, and probes on `/api/healthz`.
 - **Networking and availability:** a Service, a PodDisruptionBudget, and an Ingress (in the example overlay).
 - **CronJobs.** `jetwall-nudges` runs hourly on weekdays and `jetwall-digest` runs daily at 14:00 UTC.
-- **Configuration:** a `ConfigMap` generated from `workspace.json` (your team defaults), and a `Secret` generated from `secrets.env`.
+- **Configuration:** a `ConfigMap` generated from `workspace.json` (defaults), a `Secret` generated from `secrets.env`, and the app-managed `jetwall-teams` Secret with a Role that can touch only it.
 
 ```bash
 cp -r deploy/k8s/overlays/example deploy/k8s/overlays/prod

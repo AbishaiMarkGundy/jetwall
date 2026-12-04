@@ -3,7 +3,7 @@ kind: Deployment
 metadata:
   name: jetwall
 spec:
-  replicas: 2 # stateless: scale freely (no database, no sticky sessions)
+  replicas: 2 # scale freely: sessions are cookies; teams live in the jetwall-teams Secret
   revisionHistoryLimit: 5
   selector:
     matchLabels:
@@ -14,6 +14,9 @@ spec:
         app.kubernetes.io/component: web
     spec:
       serviceAccountName: jetwall
+      # Token is mounted only here (not in the CronJobs): the app uses it to read
+      # and write the jetwall-teams Secret, and RBAC allows nothing else.
+      automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -36,6 +39,10 @@ spec:
           env:
             - name: AUTH_TRUST_HOST
               value: "true"
+            - name: JETWALL_TEAM_STORE
+              value: kubernetes
+            - name: JETWALL_TEAM_SECRET
+              value: jetwall-teams
           readinessProbe:
             httpGet: { path: /api/healthz, port: http }
             periodSeconds: 10
