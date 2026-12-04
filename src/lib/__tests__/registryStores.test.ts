@@ -42,7 +42,7 @@ describe("Kubernetes Secret team store", () => {
     const k = fakeKube();
     const b = docBackend(kubernetesStorage({ namespace: "jw", name: "jetwall-teams", request: k.request }));
     await b.apply(admin, { kind: "create", teamId: "platform", team: { ...team("platform", ["mira"]), slackWebhookUrl: "https://hooks.slack.com/x" }, note: "" });
-    const p = await b.propose({ login: "dex", token: null }, { kind: "update", teamId: "platform", team: { ...team("platform", ["mira", "dex"]), slackWebhookUrl: "(set on server)" }, note: "join" });
+    const p = await b.propose({ login: "dex", token: null }, { kind: "update", teamId: "platform", baseRev: 1, patch: { members: ["mira", "dex"] }, note: "join" });
     expect((await b.read(null)).proposals).toHaveLength(1);
     await b.decide(admin, p.id, "approve");
     const { teams, proposals } = await b.read(null);

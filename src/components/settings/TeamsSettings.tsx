@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, ChevronDown, ChevronRight, Copy, Download, Eye, GitPullRequest, Plus, Save, Send, Trash2, Undo2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, Download, Eye, GitPullRequest, History, Plus, RefreshCw, Save, Send, Trash2, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useHistory, usePulls, useTeamMembersImport } from "@/hooks/useGitHubData";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
@@ -9,7 +9,18 @@ import { COLUMN_META } from "@/lib/board";
 import { BOARD_COLUMNS, LOGIN_RE, newTeam, type Team, type TeamNotify } from "@/lib/config";
 import { buildDigestMessage, buildTeamDigest } from "@/lib/digest";
 import { ageShort, cx } from "@/lib/format";
-import { describeChange, type ProposalKind, type TeamRegistryPayload } from "@/lib/teamRegistry";
+import {
+  applyTeamPatch,
+  channelError,
+  describeChange,
+  diffTeam,
+  isEmptyPatch,
+  patchFields,
+  REDACTED_WEBHOOK,
+  type AuditEntry,
+  type ProposalKind,
+  type TeamRegistryPayload,
+} from "@/lib/teamRegistry";
 import { fmtSprintRange, sprintAt } from "@/lib/sprint";
 import type { SlackMessage } from "@/lib/slack/blocks";
 import { BlockPreview } from "../NudgeCenter";
@@ -34,8 +45,13 @@ const NOTIFY_LABEL: Record<keyof TeamNotify, string> = {
 
 export function TeamsSettings() {
   const { config, update, teams: savedTeams, registry, sharedTeams, refetchRegistry } = useWorkspaceConfig();
-  // Shared store: edits are drafts until saved (approvers) or proposed.
+  // Shared store: edits are drafts until saved (approvers) or proposed. Each draft
+  // remembers the team it started from (`bases`): saving sends only the fields that
+  // changed since then, plus that team's rev, so a stale page can't overwrite others.
   const [drafts, setDrafts] = useState<Record<string, Team>>({});
+  const [bases, setBases] = useState<Record<string, Team>>({});
+  const [removeHook, setRemoveHook] = useState<Record<string, boolean>>({});
+  const [conflicts, setConflicts] = useState<Record<string, { message: string; current: Team | null; showDiff: boolean }>>({});
   const [created, setCreated] = useState<Team[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState("");
@@ -44,7 +60,15 @@ export function TeamsSettings() {
     [created, savedTeams, drafts],
   );
   const isNew = (id: string) => created.some((t) => t.id === id);
-  const dirty = (id: string) => isNew(id) || !!drafts[id];
+  const dirty = (id: string) => isNew(id) || !!drafts[id] || !!removeHook[id];
+  /** Drop a team's draft, base and conflict (after saving, discarding or reloading). */
+  const forget = (id: string) => {
+    setCreated((c) => c.filter((t) => t.id !== id));
+    setDrafts((d) => omit(d, id));
+    setBases((b) => omit(b, id));
+    setRemoveHook((r) => omit(r, id));
+    setConflicts((c) => omit(c, id));
+  };
   const [openId, setOpenId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [digest, setDigest] = useState<{ team: Team; msg: SlackMessage } | null>(null);
@@ -56,17 +80,34 @@ export function TeamsSettings() {
   const canApply = sharedTeams && !!registry?.canApprove;
 
   const submit = async (kind: ProposalKind, team: Team, apply: boolean) => {
+    const base = bases[team.id] ?? savedTeams.find((t) => t.id === team.id);
+    let body: Record<string, unknown>;
+    if (kind === "create") body = { kind, team, note, apply };
+    else if (kind === "delete") body = { kind, teamId: team.id, baseRev: base?.rev ?? 0, note, apply };
+    else {
+      if (!base) return;
+      const patch = diffTeam(base, team, { removeWebhook: removeHook[team.id] });
+      if (isEmptyPatch(patch)) {
+        forget(team.id);
+        toast({ tone: "info", title: "Nothing changed" });
+        return;
+      }
+      body = { kind, teamId: team.id, baseRev: base.rev ?? 0, patch, note, apply };
+    }
     setBusy(team.id);
     try {
       const res = await fetch(withBase("/api/teams/proposals"), {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ kind, team, note, apply }),
+        body: JSON.stringify(body),
       });
       const j = await res.json();
+      if (res.status === 409 && j.conflict) {
+        setConflicts((c) => ({ ...c, [team.id]: { message: j.error, current: j.conflict.current, showDiff: false } }));
+        return;
+      }
       if (!res.ok) throw new Error(j.error ?? `Failed (${res.status})`);
-      setCreated((c) => c.filter((t) => t.id !== team.id));
-      setDrafts((d) => omit(d, team.id));
+      forget(team.id);
       setNote("");
       refetchRegistry();
       toast(apply
@@ -89,8 +130,11 @@ export function TeamsSettings() {
     } else if (isNew(id)) {
       setCreated((c) => c.map((t) => (t.id === id ? apply(t) : t)));
     } else {
-      const base = drafts[id] ?? savedTeams.find((t) => t.id === id);
-      if (base) setDrafts((d) => ({ ...d, [id]: apply(base) }));
+      const saved = savedTeams.find((t) => t.id === id);
+      const base = drafts[id] ?? saved;
+      if (!base) return;
+      if (!bases[id] && saved) setBases((b) => ({ ...b, [id]: saved }));
+      setDrafts((d) => ({ ...d, [id]: apply(base) }));
     }
   };
   const addTeam = (teamName: string) => {
@@ -181,6 +225,32 @@ export function TeamsSettings() {
             </button>
             {open && (
               <fieldset disabled={usingDemoTeams} className="space-y-4 border-t border-line p-3 text-xs disabled:opacity-80">
+                {conflicts[t.id] && (
+                  <ConflictBanner
+                    message={conflicts[t.id].message}
+                    showDiff={conflicts[t.id].showDiff}
+                    theirs={conflicts[t.id].current && bases[t.id] ? describeChange(bases[t.id], conflicts[t.id].current!, "update") : []}
+                    mine={bases[t.id] ? patchFields(diffTeam(bases[t.id], t, { removeWebhook: removeHook[t.id] })) : []}
+                    onReload={() => {
+                      forget(t.id);
+                      refetchRegistry();
+                    }}
+                    onToggleDiff={() => setConflicts((c) => ({ ...c, [t.id]: { ...c[t.id], showDiff: !c[t.id].showDiff } }))}
+                    onKeepMine={
+                      conflicts[t.id].current
+                        ? () => {
+                            // Re-base my edits on the current team: same changed fields, its rev.
+                            const current = conflicts[t.id].current!;
+                            const mine = diffTeam(bases[t.id] ?? current, t, { removeWebhook: removeHook[t.id] });
+                            setBases((b) => ({ ...b, [t.id]: current }));
+                            setDrafts((d) => ({ ...d, [t.id]: applyTeamPatch(current, { ...mine, removeWebhook: undefined }) }));
+                            setConflicts((c) => omit(c, t.id));
+                            refetchRegistry();
+                          }
+                        : undefined
+                    }
+                  />
+                )}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <label className={label}>Name</label>
@@ -236,11 +306,35 @@ export function TeamsSettings() {
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <label className={label}>Slack channel (bot)</label>
-                    <input value={t.slackChannel} onChange={(e) => setTeam(t.id, { slackChannel: e.target.value })} placeholder="#team-platform or C0123ABC" className={cx(input, "w-full font-mono")} />
+                    <input value={t.slackChannel} onChange={(e) => setTeam(t.id, { slackChannel: e.target.value })} placeholder="#team-platform or C0123ABC"
+                      aria-invalid={!!channelError(t.slackChannel)} className={cx(input, "w-full font-mono", channelError(t.slackChannel) && "border-fail/60")} />
+                    {channelError(t.slackChannel) && <p className="mt-1 text-[11px] text-fail">{channelError(t.slackChannel)}</p>}
                   </div>
                   <div>
                     <label className={label}>…or team incoming webhook</label>
-                    <input type="password" autoComplete="off" value={t.slackWebhookUrl} onChange={(e) => setTeam(t.id, { slackWebhookUrl: e.target.value })} placeholder="https://hooks.slack.com/services/…" className={cx(input, "w-full font-mono")} />
+                    {(() => {
+                      const stored = (bases[t.id] ?? savedTeams.find((x) => x.id === t.id))?.slackWebhookUrl === REDACTED_WEBHOOK;
+                      const removing = !!removeHook[t.id];
+                      return (
+                        <>
+                          <input type="password" autoComplete="off" disabled={removing}
+                            value={t.slackWebhookUrl === REDACTED_WEBHOOK ? "" : t.slackWebhookUrl}
+                            onChange={(e) => setTeam(t.id, { slackWebhookUrl: e.target.value || (stored ? REDACTED_WEBHOOK : "") })}
+                            placeholder={removing ? "Will be removed on save" : stored ? "Set on server · paste a new URL to replace it" : "https://hooks.slack.com/services/…"}
+                            className={cx(input, "w-full font-mono")} />
+                          {sharedTeams && stored && canApply && (
+                            <button type="button" className="mt-1 text-[11px] text-fail hover:underline"
+                              onClick={() => {
+                                setRemoveHook((r) => (removing ? omit(r, t.id) : { ...r, [t.id]: true }));
+                                const saved = savedTeams.find((x) => x.id === t.id);
+                                if (!bases[t.id] && saved) setBases((b) => ({ ...b, [t.id]: saved }));
+                              }}>
+                              {removing ? "Keep webhook" : "Remove webhook"}
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -262,17 +356,14 @@ export function TeamsSettings() {
                     <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="e.g. Dana joined Platform this sprint" className={cx(input, "h-auto w-full py-1.5")} />
                     <div className="flex flex-wrap gap-2">
                       {canApply && (
-                        <Button tone="cyan" type="button" disabled={busy === t.id} onClick={() => void submit(isNew(t.id) ? "create" : "update", t, true)}>
+                        <Button tone="cyan" type="button" disabled={busy === t.id || !!channelError(t.slackChannel)} onClick={() => void submit(isNew(t.id) ? "create" : "update", t, true)}>
                           <Save className="size-3.5" /> Save
                         </Button>
                       )}
-                      <Button tone={canApply ? "ghost" : "cyan"} type="button" disabled={busy === t.id} onClick={() => void submit(isNew(t.id) ? "create" : "update", t, false)}>
+                      <Button tone={canApply ? "ghost" : "cyan"} type="button" disabled={busy === t.id || !!channelError(t.slackChannel)} onClick={() => void submit(isNew(t.id) ? "create" : "update", t, false)}>
                         <GitPullRequest className="size-3.5" /> Propose for review
                       </Button>
-                      <Button type="button" onClick={() => {
-                        setCreated((c) => c.filter((x) => x.id !== t.id));
-                        setDrafts((d) => omit(d, t.id));
-                      }}><Undo2 className="size-3.5" /> Discard</Button>
+                      <Button type="button" onClick={() => forget(t.id)}><Undo2 className="size-3.5" /> Discard</Button>
                     </div>
                   </div>
                 )}
@@ -296,6 +387,8 @@ export function TeamsSettings() {
           </div>
         );
       })}
+
+      {sharedTeams && !!registry?.audit?.length && <TeamHistory entries={registry.audit} />}
 
       <Dialog.Root open={!!digest} onOpenChange={(o) => !o && setDigest(null)}>
         <Dialog.Portal>
@@ -438,6 +531,74 @@ function Proposals({ registry, teams, onDone }: { registry: TeamRegistryPayload;
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/** Shown when a save was refused because the team changed after this page loaded it. */
+function ConflictBanner(props: {
+  message: string;
+  showDiff: boolean;
+  theirs: string[];
+  mine: string[];
+  onReload: () => void;
+  onToggleDiff: () => void;
+  onKeepMine?: () => void;
+}) {
+  return (
+    <div role="alert" className="space-y-2 rounded-shape border border-clu/50 bg-clu/5 p-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2 text-clu">
+        <AlertTriangle className="size-3.5" />
+        <b>{props.message}.</b>
+        <span className="text-sub">Nothing was saved.</span>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="xs" tone="cyan" type="button" onClick={props.onReload}><RefreshCw className="size-3" /> Reload (drop my edits)</Button>
+        <Button size="xs" type="button" onClick={props.onToggleDiff}><Eye className="size-3" /> {props.showDiff ? "Hide changes" : "Review changes"}</Button>
+        {props.onKeepMine && <Button size="xs" type="button" onClick={props.onKeepMine}>Keep my edits on top</Button>}
+      </div>
+      {props.showDiff && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <div className={label}>Changed since you opened it</div>
+            <ul className="list-inside list-disc text-sub/80">{props.theirs.length ? props.theirs.map((l) => <li key={l}>{l}</li>) : <li>Team was deleted or can&apos;t be compared</li>}</ul>
+          </div>
+          <div>
+            <div className={label}>Your edits</div>
+            <ul className="list-inside list-disc text-sub/80">{props.mine.length ? props.mine.map((l) => <li key={l}>{l}</li>) : <li>None</li>}</ul>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Settings → Teams → History: the registry's recent changes (field names only, never secret values). */
+function TeamHistory({ entries }: { entries: AuditEntry[] }) {
+  const [open, setOpen] = useState(false);
+  const [now, setNow] = useState(0);
+  useEffect(() => setNow(Date.now()), []); // eslint-disable-line react-hooks/set-state-in-effect
+  return (
+    <div className="rounded-shape border border-line">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs font-semibold text-ink">
+        {open ? <ChevronDown className="size-4 text-mute" /> : <ChevronRight className="size-4 text-mute" />}
+        <History className="size-3.5 text-mute" /> History
+        <span className="font-mono font-normal text-mute">{entries.length}</span>
+      </button>
+      {open && (
+        <ul className="max-h-80 divide-y divide-line overflow-y-auto border-t border-line">
+          {entries.map((e, i) => (
+            <li key={`${e.at}-${i}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-3 py-2 text-xs">
+              <Pill tone={e.action === "delete" ? "red" : e.action === "create" ? "emerald" : "cyan"}>{e.action}</Pill>
+              <span className="font-semibold text-ink">{e.team}</span>
+              <span className="text-sub/80">{e.fields.join(", ")}</span>
+              <span className="ml-auto text-mute" title={e.at}>
+                @{e.by}{e.proposedBy && e.proposedBy !== e.by ? ` (proposed by @${e.proposedBy})` : ""}{now ? ` · ${ageShort(e.at)} ago` : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

@@ -1,9 +1,9 @@
 import "server-only";
 import { parseTeam, type Team } from "@/lib/config";
-import { REDACTED_WEBHOOK, type ProposalKind, type RegistryBackend, type TeamProposal, type TeamRegistryPayload } from "@/lib/teamRegistry";
+import { REDACTED_WEBHOOK, type AuditEntry, type RegistryBackend, type TeamProposal, type TeamRegistryPayload } from "@/lib/teamRegistry";
 import { fileStorage } from "./file";
 import { canUseInCluster, inClusterNamespace, inClusterRequest, kubernetesStorage } from "./kubernetes";
-import { docBackend } from "./store";
+import { docBackend, type Change } from "./store";
 
 export interface Actor {
   login: string;
@@ -14,14 +14,15 @@ export interface Actor {
 export interface Backend {
   kind: RegistryBackend;
   location: string;
-  read(actor: Actor | null): Promise<{ teams: Team[]; proposals: TeamProposal[]; repos: string[] }>;
+  read(actor: Actor | null): Promise<{ teams: Team[]; proposals: TeamProposal[]; repos: string[]; audit: AuditEntry[] }>;
   /** Any signed-in user may add shared repos. Returns the full list. */
   addRepos(actor: Actor, repos: string[]): Promise<string[]>;
   /** Approvers only (JETWALL_ADMINS). Returns the full list. */
   removeRepos(actor: Actor, repos: string[]): Promise<string[]>;
-  propose(actor: Actor, p: { kind: ProposalKind; teamId: string; team: Team; note: string }): Promise<TeamProposal>;
-  /** Save immediately (approvers only). */
-  apply(actor: Actor, p: { kind: ProposalKind; teamId: string; team: Team; note: string }): Promise<void>;
+  /** Throws TeamConflictError when an update/delete's baseRev isn't the team's current rev. */
+  propose(actor: Actor, c: Change): Promise<TeamProposal>;
+  /** Save immediately (approvers only). Throws TeamConflictError on a stale baseRev. */
+  apply(actor: Actor, c: Change): Promise<void>;
   decide(actor: Actor, id: string, decision: "approve" | "reject"): Promise<void>;
 }
 
@@ -64,6 +65,12 @@ export function redactTeam(t: Team): Team {
   return { ...t, slackWebhookUrl: t.slackWebhookUrl ? REDACTED_WEBHOOK : "" };
 }
 
+/** A proposal as browsers see it: the team and any new webhook in the patch redacted. */
+export function redactProposal(p: TeamProposal): TeamProposal {
+  const patch = p.patch?.slackWebhookUrl ? { ...p.patch, slackWebhookUrl: REDACTED_WEBHOOK } : p.patch;
+  return { ...p, team: redactTeam(p.team), ...(patch ? { patch } : {}) };
+}
+
 export function cleanTeams(v: unknown): Team[] {
   return Array.isArray(v) ? v.map((t, i) => parseTeam(t, i)).filter((t): t is Team => t !== null) : [];
 }
@@ -72,11 +79,12 @@ export async function readRegistry(actor: Actor | null): Promise<TeamRegistryPay
   const b = registryBackend();
   if (!b) return { backend: "none", teams: [], proposals: [], canApprove: false, location: null };
   try {
-    const { teams, proposals } = await b.read(actor);
+    const { teams, proposals, audit } = await b.read(actor);
     return {
       backend: b.kind,
       teams: teams.map(redactTeam),
-      proposals: proposals.map((p) => ({ ...p, team: redactTeam(p.team) })),
+      proposals: proposals.map(redactProposal),
+      audit: [...audit].reverse(),
       canApprove: isApprover(actor?.login ?? null),
       location: b.location,
     };
