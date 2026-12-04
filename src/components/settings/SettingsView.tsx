@@ -9,7 +9,7 @@ import { demoPulls } from "@/lib/demo";
 import { ListEditor } from "../ui/ListEditor";
 import { TeamsSettings } from "./TeamsSettings";
 import { cx } from "@/lib/format";
-import { DEFAULT_SLA, type MergeMethod, type SlaRules } from "@/lib/config";
+import { DEFAULT_SLA, LOGIN_RE, MAX_REPOS, type MergeMethod, type SlaRules } from "@/lib/config";
 import { applyTeamPreferences, dueNudges, NUDGE_LABEL } from "@/lib/nudges";
 import { Button, Pill } from "../ui/primitives";
 import { useToast } from "../ui/Toast";
@@ -115,7 +115,7 @@ export function SettingsView() {
         </label>
       </Card>
 
-      <Card id="repos" title="Repositories" hint="owner/repo, one or more (comma or space separated). Up to 25.">
+      <Card id="repos" title="Repositories" hint={`owner/repo, one or more (comma or space separated). Up to ${MAX_REPOS}.`}>
         <ListEditor items={config.repos} onChange={(repos) => update({ repos })} placeholder="acme/api acme/web" validate={(s) => REPO_RE.test(s)} />
       </Card>
 
@@ -163,7 +163,7 @@ export function SettingsView() {
         <div className="flex gap-2">
           <input value={mapLogin} onChange={(e) => setMapLogin(e.target.value)} placeholder="github-login" className={cx(input, "w-40 font-mono")} />
           <input value={mapValue} onChange={(e) => setMapValue(e.target.value)} placeholder="U012ABCDEF or name@company.com" className={cx(input, "flex-1 font-mono")} />
-          <Button tone="cyan" disabled={!/^[A-Za-z0-9-]+$/.test(mapLogin) || !mapValue.trim()} onClick={() => {
+          <Button tone="cyan" disabled={!LOGIN_RE.test(mapLogin) || !mapValue.trim()} onClick={() => {
             const v = mapValue.trim();
             update((c) => ({ slackMembers: { ...c.slackMembers, [mapLogin.trim()]: v.includes("@") ? { email: v } : { slackId: v } } }));
             setMapLogin(""); setMapValue("");
