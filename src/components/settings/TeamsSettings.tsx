@@ -195,7 +195,7 @@ export function TeamsSettings() {
                   <div className="grid gap-1.5 sm:grid-cols-2">
                     {(Object.keys(NOTIFY_LABEL) as (keyof TeamNotify)[]).map((k) => (
                       <label key={k} className="flex cursor-pointer items-center gap-2 text-sub/80">
-                        <input type="checkbox" checked={t.notify[k]} onChange={(e) => setTeam(t.id, (x) => ({ notify: { ...x.notify, [k]: e.target.checked } }))} className="accent-[#00F0FF]" />
+                        <input type="checkbox" checked={t.notify[k]} onChange={(e) => setTeam(t.id, (x) => ({ notify: { ...x.notify, [k]: e.target.checked } }))} className="accent-wall" />
                         {NOTIFY_LABEL[k]}
                       </label>
                     ))}
@@ -223,7 +223,7 @@ export function TeamsSettings() {
 
       <Dialog.Root open={!!digest} onOpenChange={(o) => !o && setDigest(null)}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60" />
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim" />
           <Dialog.Content aria-describedby={undefined} className="panel fixed top-[6vh] left-1/2 z-50 max-h-[88vh] w-[min(640px,94vw)] -translate-x-1/2 overflow-y-auto p-0 shadow-glow-wall">
             {digest && (
               <>

@@ -1,11 +1,13 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { BarChart3, BellRing, CornerDownLeft, FlaskConical, GitMerge, Inbox, KanbanSquare, Rocket, Search, Settings, Users } from "lucide-react";
+import { BarChart3, BellRing, CornerDownLeft, FlaskConical, GitMerge, Inbox, KanbanSquare, Monitor, Palette, Rocket, Search, Settings, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueueAction, usePulls, useQueues } from "@/hooks/useGitHubData";
+import { useTheme } from "@/hooks/useTheme";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
+import { THEMES } from "@/lib/theme";
 import { cx } from "@/lib/format";
 import { NUDGE_LABEL, suggestNudge } from "@/lib/nudges";
 import { isReadyToLand } from "@/lib/triage";
@@ -47,6 +49,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const action = useQueueAction();
   const openNudge = useOpenNudge();
   const toast = useToast();
+  const { theme, setTheme } = useTheme();
 
   const commands = useMemo<Command[]>(() => {
     const go = (href: string) => () => router.push(href);
@@ -61,6 +64,11 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         { id: `view-${t.id}`, group: "Views", label: `${t.name} team inbox`, hint: `${t.members.length} members`, icon: <Users className="size-4" />, run: go(`/inbox?view=team:${encodeURIComponent(t.id)}`) },
         { id: `board-${t.id}`, group: "Views", label: `${t.name} sprint board`, icon: <KanbanSquare className="size-4" />, run: go(`/board?team=${encodeURIComponent(t.id)}`) },
       ]),
+      ...THEMES.map((t) => ({
+        id: `theme-${t.id}`, group: "Theme", label: `Theme: ${t.label}`, hint: theme === t.id ? "current" : undefined,
+        keywords: "appearance color dark light colorblind protanopia deuteranopia material", icon: <Palette className="size-4" />, run: () => setTheme(t.id),
+      })),
+      { id: "theme-system", group: "Theme", label: "Theme: Match system", hint: theme === "system" ? "current" : undefined, keywords: "appearance os auto", icon: <Monitor className="size-4" />, run: () => setTheme("system") },
       {
         id: "demo",
         group: "Workspace",
@@ -107,7 +115,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       }
     }
     return cmds;
-  }, [router, teams, config.demoMode, update, pulls.data, queues.data, action, toast, openNudge]);
+  }, [router, teams, theme, setTheme, config.demoMode, update, pulls.data, queues.data, action, toast, openNudge]);
 
   const results = useMemo(
     () =>
@@ -142,7 +150,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px]" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim" />
         <Dialog.Content
           className="panel fixed top-[14vh] left-1/2 z-50 w-[min(640px,94vw)] -translate-x-1/2 overflow-hidden p-0 shadow-glow-wall focus:outline-none"
           aria-describedby={undefined}

@@ -21,8 +21,8 @@ import { useToast } from "../ui/Toast";
 
 const DAY = 86_400_000;
 // Validated (dark surface #0F172A): amber/cyan pair passes CVD + normal-vision floors.
-const SCOPE = "#D98500";
-const DONE = "#00ABBF";
+const SCOPE = "var(--color-chart-2)";
+const DONE = "var(--color-chart-1)";
 
 const MOVE_LABEL: Record<BoardMove, string> = {
   ready_for_review: "Marked ready for review",
@@ -35,7 +35,7 @@ const MOVE_LABEL: Record<BoardMove, string> = {
 function endLabel(count: number, suffix: string) {
   function EndLabel(p: { index?: number; x?: string | number; y?: string | number; value?: unknown }) {
     if (p.index !== count - 1) return <g />;
-    return <text x={Number(p.x) + 6} y={Number(p.y) + 4} fill="#F8FAFC" fontSize={11}>{String(p.value)} {suffix}</text>;
+    return <text x={Number(p.x) + 6} y={Number(p.y) + 4} fill="var(--color-ink)" fontSize={11}>{String(p.value)} {suffix}</text>;
   }
   return EndLabel;
 }
@@ -83,7 +83,7 @@ function Card({ card, now, dragging, onDragStart, onDragEnd, onOpen }: {
         card.column === "done" && "opacity-75",
       )}
     >
-      {blocked && <span className="absolute inset-y-2 left-0 w-0.5 rounded-r bg-fail shadow-[0_0_8px_#f43f5e]" />}
+      {blocked && <span className="absolute inset-y-2 left-0 w-0.5 rounded-r bg-fail glow-fail" />}
       <div className="line-clamp-2 text-[12.5px] leading-snug text-ink">{card.title}</div>
       <div className="mt-2 flex items-center gap-1.5">
         <span className={cx("font-mono text-[10.5px]", card.column === "done" ? "text-mute line-through" : "text-sub/70")}>{card.key}</span>
@@ -275,7 +275,7 @@ export function BoardView() {
             <div className="flex min-w-60 flex-1 items-center gap-3">
               <span className="text-sub/70">Progress</span>
               <div className="flex h-2 flex-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuenow={board.done} aria-valuemax={board.total}>
-                <div className="rounded-full bg-iso shadow-[0_0_8px_#10B981]" style={{ width: `${board.total ? (board.done / board.total) * 100 : 0}%` }} />
+                <div className="rounded-full bg-iso glow-iso" style={{ width: `${board.total ? (board.done / board.total) * 100 : 0}%` }} />
               </div>
               <span className="font-mono text-ink">{board.done}/{board.total}</span>
             </div>
@@ -293,10 +293,10 @@ export function BoardView() {
               <div className="h-52">
                 <ResponsiveContainer>
                   <LineChart data={burn} margin={{ top: 8, right: 56, left: -20, bottom: 0 }}>
-                    <CartesianGrid vertical={false} stroke="#1e293b" />
-                    <XAxis dataKey="day" stroke="#334155" tick={{ fill: "#94a3b8", fontSize: 11, fontFamily: "var(--font-mono)" }} tickFormatter={(d: string) => d.slice(5)} minTickGap={20} />
-                    <YAxis allowDecimals={false} stroke="#334155" tick={{ fill: "#94a3b8", fontSize: 11, fontFamily: "var(--font-mono)" }} />
-                    <Tooltip contentStyle={{ background: "#0b1222", border: "1px solid #1e293b", fontSize: 11 }} labelStyle={{ color: "#BAE6FD" }} />
+                    <CartesianGrid vertical={false} stroke="var(--color-line)" />
+                    <XAxis dataKey="day" stroke="var(--color-line)" tick={{ fill: "var(--color-mute)", fontSize: 11, fontFamily: "var(--font-mono)" }} tickFormatter={(d: string) => d.slice(5)} minTickGap={20} />
+                    <YAxis allowDecimals={false} stroke="var(--color-line)" tick={{ fill: "var(--color-mute)", fontSize: 11, fontFamily: "var(--font-mono)" }} />
+                    <Tooltip contentStyle={{ background: "var(--color-panel-2)", border: "1px solid var(--color-line)", borderRadius: 8, fontSize: 11, color: "var(--color-ink)" }} labelStyle={{ color: "var(--color-sub)" }} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
                     <Line dataKey="scope" name="Scope" stroke={SCOPE} strokeWidth={2} strokeDasharray="5 4" dot={false} isAnimationActive={false}
                       label={endLabel(burn.length, "scope")} />

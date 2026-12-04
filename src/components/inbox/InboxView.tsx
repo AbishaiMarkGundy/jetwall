@@ -278,9 +278,9 @@ export function InboxView() {
             <div className="panel flex flex-wrap items-center gap-4 border-wall/30 bg-wall/[0.04] px-4 py-3">
               <div className="relative size-10">
                 <svg viewBox="0 0 36 36" className="size-10 -rotate-90">
-                  <circle cx="18" cy="18" r="15" fill="none" stroke="#1e293b" strokeWidth="3" />
-                  <circle cx="18" cy="18" r="15" fill="none" stroke="#00F0FF" strokeWidth="3" strokeLinecap="round"
-                    strokeDasharray={`${sprintProgress(sprint, now).fraction * 94.2} 94.2`} style={{ filter: "drop-shadow(0 0 4px #00F0FF)" }} />
+                  <circle cx="18" cy="18" r="15" fill="none" stroke="var(--color-line)" strokeWidth="3" />
+                  <circle cx="18" cy="18" r="15" fill="none" stroke="var(--color-wall)" strokeWidth="3" strokeLinecap="round"
+                    strokeDasharray={`${sprintProgress(sprint, now).fraction * 94.2} 94.2`} className="glow-svg" />
                 </svg>
               </div>
               <div className="min-w-0 flex-1">

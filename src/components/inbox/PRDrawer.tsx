@@ -40,10 +40,10 @@ export function PRDrawer({
   return (
     <Dialog.Root open={!!pr} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="fixed top-0 right-0 z-40 flex h-full w-[min(560px,96vw)] flex-col border-l border-wall/30 bg-panel/95 shadow-[-20px_0_60px_-20px_rgba(0,240,255,0.25)] backdrop-blur focus:outline-none"
+          className="fixed top-0 right-0 z-40 flex h-full w-[min(560px,96vw)] flex-col border-l border-wall/30 bg-panel/95 elev-1 focus:outline-none"
         >
           {pr && (
             <>

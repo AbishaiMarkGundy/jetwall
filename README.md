@@ -64,6 +64,19 @@ Median time to first review, median time to merge, merge queue wait, throughput,
 - **Per-team preferences.** Each team can switch off individual nudge types, and can mirror queue blockers into its team channel.
 - **Scheduled runs.** `/api/cron/nudges` (hourly) and `/api/cron/digest` (daily). Both are stateless and authenticated with `CRON_SECRET`. Run them with the in-cluster CronJobs or with the included GitHub Actions.
 
+### Appearance
+Material Design 3 styling: tonal surfaces, pill buttons with state layers, and a nav-rail indicator. Pick a theme in **Settings → Appearance**, from the palette button in the nav rail, or from the command palette ("Theme: …"). The choice is saved per browser.
+
+| Theme | |
+|---|---|
+| **Dark · Protanopia & Deuteranopia** (default) | GitHub-style dark. Success and additions are blue, danger and deletions are orange, never green against red. |
+| Light · Protanopia & Deuteranopia | The same colorblind-safe mapping on a light surface. |
+| Dark / Light | Material 3 with standard green and red status colors. |
+| Grid | The original neon look. |
+| Match system | Follows the OS light/dark setting, using the colorblind-safe pair. |
+
+The status colors and chart series in each colorblind theme were checked for protanopia, deuteranopia, and normal-vision separation, and for WCAG contrast. Status is never shown by color alone: icons and labels always accompany it. Add `?theme=light-cb` (or any theme id) to a URL to switch.
+
 ### Keyboard
 `j`/`k` move · `Enter` open · `o`/`Space` preview · `n` nudge · `e` enqueue/merge · `x` collapse · `f` filter · `[` toggle the section sidebar · `i` `b` `q` `a` `,` jump to Inbox/Board/Queue/Insights/Settings · `/` or `⌘K` command palette · `?` help.
 

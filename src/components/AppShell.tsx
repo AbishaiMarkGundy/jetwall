@@ -10,6 +10,7 @@ import { useMe } from "@/hooks/useGitHubData";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
 import { cx } from "@/lib/format";
+import { ThemeMenu } from "./ui/ThemePicker";
 import { CommandPalette } from "./CommandPalette";
 import { NudgeCenter } from "./NudgeCenter";
 import { GithubIcon, Kbd, Tip } from "./ui/primitives";
@@ -38,10 +39,10 @@ const SHORTCUTS: [string, string][] = [
 function Logo() {
   return (
     <Link href="/inbox" className="group flex flex-col items-center gap-1 py-1" aria-label="jetwall home">
-      <svg viewBox="0 0 32 32" className="size-8 drop-shadow-[0_0_8px_rgba(0,240,255,0.7)]">
-        <path d="M5 26 L5 9 L16 4 L27 9 L27 26" fill="none" stroke="#00F0FF" strokeWidth="2" />
-        <path d="M10 26 V14 M16 26 V10 M22 26 V14" stroke="#00F0FF" strokeWidth="2" strokeLinecap="round" />
-        <path d="M3 27 H29" stroke="#FF9E00" strokeWidth="2" strokeLinecap="round" />
+      <svg viewBox="0 0 32 32" className="glow-svg size-8">
+        <path d="M5 26 L5 9 L16 4 L27 9 L27 26" fill="none" stroke="var(--color-wall)" strokeWidth="2" />
+        <path d="M10 26 V14 M16 26 V10 M22 26 V14" stroke="var(--color-wall)" strokeWidth="2" strokeLinecap="round" />
+        <path d="M3 27 H29" stroke="var(--color-clu)" strokeWidth="2" strokeLinecap="round" />
       </svg>
     </Link>
   );
@@ -70,7 +71,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <NudgeCenter>
       <div className="flex min-h-screen">
         {/* Nav rail */}
-        <nav className="sticky top-0 flex h-screen w-16 shrink-0 flex-col items-center gap-1 border-r border-line bg-canvas/80 py-3 backdrop-blur">
+        <nav className="sticky top-0 flex h-screen w-16 shrink-0 flex-col items-center gap-1 border-r border-line bg-canvas py-3">
           <Logo />
           <div className="my-2 h-px w-8 bg-line" />
           {NAV.map(({ href, label, icon: Icon, key }) => {
@@ -80,18 +81,21 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Link
                   href={href}
                   className={cx(
-                    "relative flex w-12 flex-col items-center gap-0.5 rounded-md py-2 text-[10px] transition",
-                    active ? "bg-wall/10 text-wall" : "text-mute hover:bg-panel hover:text-sub",
+                    "relative flex w-14 flex-col items-center gap-1 rounded-md py-1.5 text-[11px] transition",
+                    active ? "font-semibold text-ink [[data-theme=grid]_&]:bg-wall/10 [[data-theme=grid]_&]:text-wall" : "text-mute hover:text-ink",
                   )}
                 >
-                  {active && <span className="absolute top-1.5 bottom-1.5 -left-2 w-0.5 rounded bg-wall shadow-[0_0_8px_#00F0FF]" />}
-                  <Icon className="size-[18px]" />
+                  {active && <span className="absolute top-1.5 bottom-1.5 -left-2 hidden w-0.5 rounded bg-wall glow-wall [[data-theme=grid]_&]:block" />}
+                  <span className={cx("flex h-7 w-12 items-center justify-center rounded-full transition", active && "bg-wall/20 [[data-theme=grid]_&]:bg-transparent")}>
+                    <Icon className="size-[18px]" />
+                  </span>
                   {label}
                 </Link>
               </Tip>
             );
           })}
           <div className="mt-auto flex flex-col items-center gap-2">
+            <ThemeMenu />
             <Tip side="right" label="Command palette (⌘K or /)">
               <button onClick={() => setPalette(true)} className="rounded-md p-2 text-mute hover:bg-panel hover:text-wall" aria-label="Command palette">
                 <Search className="size-[18px]" />
@@ -128,7 +132,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <main className="flex-1 px-5 pt-4 pb-14">{children}</main>
           <footer className="fixed right-0 bottom-0 left-16 z-30 flex h-7 items-center gap-4 border-t border-line bg-canvas/90 px-5 font-mono text-[10.5px] text-mute backdrop-blur">
             <span className="flex items-center gap-1.5">
-              <span className={cx("size-1.5 rounded-full", config.demoMode ? "bg-clu" : me.data?.tokenSource ? "bg-iso shadow-[0_0_6px_#10B981]" : "bg-fail")} />
+              <span className={cx("size-1.5 rounded-full", config.demoMode ? "bg-clu" : me.data?.tokenSource ? "bg-iso glow-iso" : "bg-fail")} />
               {config.demoMode ? "demo grid" : me.data?.tokenSource === "session" ? `github:${me.data.login ?? "oauth"}` : me.data?.tokenSource === "env" ? "github:GITHUB_TOKEN" : "github:disconnected"}
             </span>
             <span className="hidden gap-3 md:flex">
@@ -149,7 +153,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <Dialog.Root open={help} onOpenChange={setHelp}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60" />
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim" />
           <Dialog.Content className="panel fixed top-1/2 left-1/2 z-50 w-[min(420px,92vw)] -translate-x-1/2 -translate-y-1/2 p-4 shadow-glow-wall" aria-describedby={undefined}>
             <Dialog.Title className="mb-3 text-sm font-semibold text-wall">Keyboard shortcuts</Dialog.Title>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs">

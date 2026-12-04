@@ -22,10 +22,10 @@ export function rowGlow(pr: PullRequest, section: TriageSection, staleHours: num
 }
 
 const GLOW_BAR: Record<Glow, string> = {
-  cyan: "bg-wall shadow-[0_0_10px_#00F0FF]",
-  amber: "bg-clu shadow-[0_0_10px_#FF9E00]",
-  emerald: "bg-iso shadow-[0_0_10px_#10B981]",
-  red: "bg-fail shadow-[0_0_10px_#f43f5e]",
+  cyan: "bg-wall glow-wall",
+  amber: "bg-clu glow-clu",
+  emerald: "bg-iso glow-iso",
+  red: "bg-fail glow-fail",
   slate: "bg-line",
 };
 
@@ -66,7 +66,7 @@ export const PRRow = memo(function PRRow({ pr, section, selected, staleHours, ca
       onDoubleClick={onOpen}
       className={cx(
         "group relative grid cursor-default grid-cols-[3px_minmax(0,1fr)_auto] items-center gap-x-3 border-b border-line/60 py-1.5 pr-3 transition-colors",
-        selected ? "bg-wall/[0.07] shadow-[inset_0_0_0_1px_rgba(0,240,255,0.35)]" : "hover:bg-panel/70",
+        selected ? "bg-wall/[0.08] ring-1 ring-inset ring-wall/40" : "hover:bg-panel/70",
       )}
     >
       <span className={cx("h-full min-h-8 rounded-r", GLOW_BAR[glow], glow === "red" && "animate-pulse-glow")} />
@@ -76,7 +76,7 @@ export const PRRow = memo(function PRRow({ pr, section, selected, staleHours, ca
           <Tip label={`Merge queue · ${pr.mergeQueueEntry.state.toLowerCase().replace(/_/g, " ")}`}>
             <span className={cx(
               "w-8 shrink-0 rounded border text-center font-mono text-[11px] font-semibold",
-              pr.mergeQueueEntry.state === "UNMERGEABLE" ? "border-fail/60 text-fail" : "border-iso/60 text-iso shadow-[0_0_8px_-2px_#10B981]",
+              pr.mergeQueueEntry.state === "UNMERGEABLE" ? "border-fail/60 text-fail" : "border-iso/60 text-iso",
             )}>
               #{pr.mergeQueueEntry.position}
             </span>

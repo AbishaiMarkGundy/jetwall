@@ -228,7 +228,7 @@ function QueueLane({
       <div className="relative px-4 py-4">
         {/* Destination node: the default branch */}
         <div className="relative z-10 mb-1 flex items-center gap-3">
-          <div className="flex size-9 items-center justify-center rounded-full border-2 border-wall bg-canvas shadow-[0_0_16px_rgba(0,240,255,0.6)]">
+          <div className="flex size-9 items-center justify-center rounded-full border-2 border-wall bg-canvas glow-wall">
             <GitMerge className="size-4 text-wall" />
           </div>
           <span className="font-mono text-xs text-wall">{q.branch}</span>
@@ -250,19 +250,18 @@ function QueueLane({
                   {/* Lightcycle track to the node above */}
                   <div className="relative flex w-9 shrink-0 justify-center">
                     <span
-                      className={cx("absolute -top-3 bottom-0 w-[2px]", trackColor, i === q.entries.length - 1 && "bottom-auto h-[calc(50%+12px)]")}
-                      style={{ boxShadow: `0 0 10px ${blocked ? "#f43f5e" : inGroup ? "#10B981" : "#00F0FF"}` }}
+                      className={cx("absolute -top-3 bottom-0 w-[2px]", trackColor, blocked ? "glow-fail" : inGroup ? "glow-iso" : "glow-wall", i === q.entries.length - 1 && "bottom-auto h-[calc(50%+12px)]")}
                     />
                     {inGroup && !blocked && (
                       <span
                         className="absolute -top-3 bottom-0 w-[2px] animate-flow opacity-90"
-                        style={{ backgroundImage: "linear-gradient(to top, transparent 0 40%, #ecfeff 50%, transparent 60% 100%)", backgroundSize: "2px 24px" }}
+                        style={{ backgroundImage: "linear-gradient(to top, transparent 0 40%, var(--color-ink) 50%, transparent 60% 100%)", backgroundSize: "2px 24px" }}
                       />
                     )}
                     <span
                       className={cx(
                         "relative z-10 mt-3 flex size-7 items-center justify-center rounded-md border bg-canvas font-mono text-[11px] font-bold",
-                        blocked ? "border-fail text-fail" : inGroup ? "border-iso text-iso shadow-[0_0_10px_#10B981]" : "border-wall/60 text-wall",
+                        blocked ? "border-fail text-fail" : inGroup ? "border-iso text-iso glow-iso" : "border-wall/60 text-wall",
                       )}
                     >
                       #{e.position}
@@ -344,7 +343,7 @@ function VirtualLane({
         {ready.length === 0 && <div className="px-1 py-3 text-xs text-mute">No approved, green PRs waiting on this repo.</div>}
         {ready.map((p) => (
           <div key={p.id} className="flex items-center gap-3 rounded-md border border-iso/30 bg-iso/[0.03] px-3 py-2">
-            <span className="size-2 rounded-full bg-iso shadow-[0_0_8px_#10B981]" />
+            <span className="size-2 rounded-full bg-iso glow-iso" />
             <Avatar login={p.author.login} url={p.author.avatarUrl} size={18} />
             <a href={p.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-[13px] hover:underline">
               {p.title} <span className="font-mono text-[11px] text-mute">#{p.number}</span>

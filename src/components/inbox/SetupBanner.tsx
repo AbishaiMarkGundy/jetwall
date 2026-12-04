@@ -63,9 +63,9 @@ export function SetupBanner() {
     <div className="panel flex flex-wrap items-center gap-4 border-wall/30 bg-wall/[0.05] px-4 py-3">
       <div className="relative size-10 shrink-0" title={`${doneCount} of ${steps.length} steps done`}>
         <svg viewBox="0 0 36 36" className="size-10 -rotate-90" aria-hidden>
-          <circle cx="18" cy="18" r="15" fill="none" stroke="#1e293b" strokeWidth="3" />
-          <circle cx="18" cy="18" r="15" fill="none" stroke="#00F0FF" strokeWidth="3" strokeLinecap="round"
-            strokeDasharray={`${Math.max(doneCount / steps.length, 0.04) * C} ${C}`} style={{ filter: "drop-shadow(0 0 4px #00F0FF)" }} />
+          <circle cx="18" cy="18" r="15" fill="none" stroke="var(--color-line)" strokeWidth="3" />
+          <circle cx="18" cy="18" r="15" fill="none" stroke="var(--color-wall)" strokeWidth="3" strokeLinecap="round"
+            strokeDasharray={`${Math.max(doneCount / steps.length, 0.04) * C} ${C}`} className="glow-svg" />
         </svg>
         <span className="absolute inset-0 flex items-center justify-center font-mono text-[10px] text-sub">{doneCount}/{steps.length}</span>
       </div>

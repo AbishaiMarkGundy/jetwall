@@ -56,7 +56,7 @@ export function SectionEditor({
   return (
     <Dialog.Root open={!!section} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim" />
         <Dialog.Content
           aria-describedby={undefined}
           className="panel fixed top-[8vh] left-1/2 z-50 max-h-[84vh] w-[min(620px,94vw)] -translate-x-1/2 overflow-y-auto p-0 shadow-glow-wall focus:outline-none"

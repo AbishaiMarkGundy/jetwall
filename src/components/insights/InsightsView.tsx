@@ -9,17 +9,17 @@ import { cx, hoursLabel } from "@/lib/format";
 import { ConnectGate, GitHubErrors } from "../ConnectGate";
 import { Avatar, EmptyState } from "../ui/primitives";
 
-// Chart steps of the Grid hues, validated (dataviz validator, dark surface
-// #0F172A): lightness band, chroma, CVD separation and contrast all pass.
-// The neon UI accents are too bright to use as data fills.
-const C = { cyan: "#00ABBF", amber: "#D98500", emerald: "#10B981" };
-const AXIS = { stroke: "#334155", tick: { fill: "#94a3b8", fontSize: 11, fontFamily: "var(--font-mono)" } };
+// Chart series come from the active theme (--color-chart-1..3). Each theme's
+// set is validated with the dataviz validator against its own surface
+// (all-pairs CVD + normal-vision separation, contrast): see globals.css.
+const C = { cyan: "var(--color-chart-1)", amber: "var(--color-chart-2)", emerald: "var(--color-chart-3)" };
+const AXIS = { stroke: "var(--color-line)", tick: { fill: "var(--color-mute)", fontSize: 11, fontFamily: "var(--font-mono)" } };
 const RANGES = [7, 14, 30] as const;
 
 function Kpi({ icon, label, value, sub, tone }: { icon: ReactNode; label: string; value: string; sub?: string; tone: "cyan" | "amber" | "emerald" }) {
   return (
     <div className="panel relative overflow-hidden p-4">
-      <div className={cx("absolute inset-x-0 top-0 h-px", { cyan: "bg-wall", amber: "bg-clu", emerald: "bg-iso" }[tone])} style={{ boxShadow: `0 0 12px ${{ cyan: "#00F0FF", amber: "#FF9E00", emerald: "#10B981" }[tone]}` }} />
+      <div className={cx("absolute inset-x-0 top-0 h-px", { cyan: "bg-wall glow-wall", amber: "bg-clu glow-clu", emerald: "bg-iso glow-iso" }[tone])} />
       <div className="flex items-center gap-2 text-[11px] tracking-wider text-sub/60 uppercase">
         <span className={{ cyan: "text-wall", amber: "text-clu", emerald: "text-iso" }[tone]}>{icon}</span>
         {label}
@@ -50,7 +50,7 @@ function ChartCard({ title, subtitle, children, table }: { title: string; subtit
 function TooltipBox({ active, payload, label, format }: any) {
   if (!active || !payload?.length) return null;
   return (
-    <div className="rounded border border-line bg-[#0b1222] px-2.5 py-1.5 text-[11px] shadow-lg">
+    <div className="rounded border border-line bg-panel-2 px-2.5 py-1.5 text-[11px] elev-1">
       <div className="mb-0.5 font-mono text-sub/70">{label}</div>
       {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
       {payload.map((p: any) => (
@@ -128,7 +128,7 @@ export function InsightsView() {
         <div className="ml-auto flex rounded-md border border-line bg-panel/70 p-0.5 font-mono text-xs" role="radiogroup" aria-label="Time range">
           {RANGES.map((r) => (
             <button key={r} role="radio" aria-checked={days === r} onClick={() => setDays(r)}
-              className={cx("h-7 rounded px-3 transition", days === r ? "bg-wall/15 text-wall shadow-[inset_0_0_0_1px_rgba(0,240,255,0.3)]" : "text-sub/70 hover:text-ink")}>
+              className={cx("h-7 rounded px-3 transition", days === r ? "bg-wall/15 text-wall ring-1 ring-inset ring-wall/30" : "text-sub/70 hover:text-ink")}>
               {r}d
             </button>
           ))}
@@ -157,10 +157,10 @@ export function InsightsView() {
               table={<SimpleTable head={["week", "merged", "avg lines"]} rows={report.throughput.map((w) => [w.week, w.merged, w.avgLines])} />}>
               <ResponsiveContainer>
                 <BarChart data={report.throughput} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                  <CartesianGrid vertical={false} stroke="#1e293b" />
+                  <CartesianGrid vertical={false} stroke="var(--color-line)" />
                   <XAxis dataKey="week" {...AXIS} tickFormatter={(w: string) => w.slice(5)} />
                   <YAxis allowDecimals={false} {...AXIS} />
-                  <Tooltip cursor={{ fill: "rgba(0,240,255,0.06)" }} content={<TooltipBox format={(v: number, p: { avgLines: number }) => `${v} · avg ${p.avgLines} lines`} />} />
+                  <Tooltip cursor={{ fill: "var(--color-wall)", fillOpacity: 0.08 }} content={<TooltipBox format={(v: number, p: { avgLines: number }) => `${v} · avg ${p.avgLines} lines`} />} />
                   <Bar dataKey="merged" name="Merged" fill={C.cyan} radius={[4, 4, 0, 0]} maxBarSize={44} isAnimationActive={false} />
                 </BarChart>
               </ResponsiveContainer>
@@ -170,12 +170,12 @@ export function InsightsView() {
               table={<SimpleTable head={["day", "median h", "merged"]} rows={report.cycleTrend.map((d) => [d.day, d.medianHours, d.merged])} />}>
               <ResponsiveContainer>
                 <LineChart data={report.cycleTrend} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                  <CartesianGrid vertical={false} stroke="#1e293b" />
+                  <CartesianGrid vertical={false} stroke="var(--color-line)" />
                   <XAxis dataKey="day" {...AXIS} tickFormatter={(d: string) => d.slice(5)} minTickGap={24} />
                   <YAxis {...AXIS} unit="h" />
-                  <Tooltip cursor={{ stroke: "#00F0FF", strokeOpacity: 0.4 }} content={<TooltipBox format={(v: number) => hoursLabel(v)} />} />
+                  <Tooltip cursor={{ stroke: "var(--color-wall)", strokeOpacity: 0.4 }} content={<TooltipBox format={(v: number) => hoursLabel(v)} />} />
                   <Line type="monotone" dataKey="medianHours" name="Median time to merge" stroke={C.cyan} strokeWidth={2} dot={false} isAnimationActive={false}
-                    activeDot={{ r: 4, stroke: "#0F172A", strokeWidth: 2, fill: C.cyan }} />
+                    activeDot={{ r: 4, stroke: "var(--color-panel)", strokeWidth: 2, fill: C.cyan }} />
                 </LineChart>
               </ResponsiveContainer>
             </ChartCard>
@@ -184,10 +184,10 @@ export function InsightsView() {
               table={<SimpleTable head={["size", "lines", "PRs"]} rows={report.sizeDistribution.map((b) => [b.bucket, b.label, b.count])} />}>
               <ResponsiveContainer>
                 <BarChart data={report.sizeDistribution} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                  <CartesianGrid vertical={false} stroke="#1e293b" />
+                  <CartesianGrid vertical={false} stroke="var(--color-line)" />
                   <XAxis dataKey="bucket" {...AXIS} />
                   <YAxis allowDecimals={false} {...AXIS} />
-                  <Tooltip cursor={{ fill: "rgba(0,240,255,0.06)" }} content={<TooltipBox format={(v: number, p: { label: string }) => `${v} PRs (${p.label} lines)`} />} />
+                  <Tooltip cursor={{ fill: "var(--color-wall)", fillOpacity: 0.08 }} content={<TooltipBox format={(v: number, p: { label: string }) => `${v} PRs (${p.label} lines)`} />} />
                   <Bar dataKey="count" name="PRs" fill={C.amber} radius={[4, 4, 0, 0]} maxBarSize={56} isAnimationActive={false} />
                 </BarChart>
               </ResponsiveContainer>

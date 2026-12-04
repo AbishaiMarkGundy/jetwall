@@ -13,11 +13,18 @@ export function Avatar({ login, url, size = 20, className }: { login: string; ur
   }
   // Deterministic hue from the login so initials avatars stay stable.
   const hue = [...login].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
+  // MD3 tonal avatar; light-dark() follows the active theme's color-scheme.
   return (
     <span
       title={login}
-      style={{ width: size, height: size, fontSize: size * 0.42, borderColor: `hsl(${hue} 90% 60% / .6)`, color: `hsl(${hue} 90% 75%)` }}
-      className={cx("inline-flex shrink-0 items-center justify-center rounded-full border bg-panel font-mono font-semibold uppercase", className)}
+      style={{
+        width: size,
+        height: size,
+        fontSize: size * 0.42,
+        background: `light-dark(hsl(${hue} 70% 88%), hsl(${hue} 35% 26%))`,
+        color: `light-dark(hsl(${hue} 65% 24%), hsl(${hue} 85% 84%))`,
+      }}
+      className={cx("inline-flex shrink-0 items-center justify-center rounded-full font-mono font-semibold uppercase ring-1 ring-canvas", className)}
     >
       {login.slice(0, 2)}
     </span>
@@ -29,7 +36,7 @@ export function Tip({ label, children, side = "top" }: { label: ReactNode; child
     <RTooltip.Root>
       <RTooltip.Trigger asChild>{children}</RTooltip.Trigger>
       <RTooltip.Portal>
-        <RTooltip.Content side={side} sideOffset={6} className="z-[70] rounded border border-line bg-[#0b1222] px-2 py-1 text-[11px] text-sub shadow-lg">
+        <RTooltip.Content side={side} sideOffset={6} className="z-[70] rounded border border-line bg-panel-2 px-2 py-1 text-[11px] text-ink elev-1">
           {label}
         </RTooltip.Content>
       </RTooltip.Portal>
@@ -86,7 +93,7 @@ export function Pill({ children, tone = "slate", className }: { children: ReactN
     red: "border-fail/40 text-fail bg-fail/5",
     slate: "border-line text-sub/80 bg-panel",
   };
-  return <span className={cx("inline-flex items-center gap-1 rounded border px-1.5 py-px font-mono text-[10.5px] whitespace-nowrap", tones[tone], className)}>{children}</span>;
+  return <span className={cx("jw-pill inline-flex items-center gap-1 rounded border px-1.5 py-px font-mono text-[10.5px] whitespace-nowrap", tones[tone], className)}>{children}</span>;
 }
 
 export function Button({
@@ -105,8 +112,9 @@ export function Button({
   return (
     <button
       {...props}
+      data-tone={tone}
       className={cx(
-        "inline-flex items-center gap-1.5 rounded border bg-panel/60 font-medium transition disabled:pointer-events-none disabled:opacity-40",
+        "jw-btn inline-flex items-center gap-1.5 rounded border bg-panel/60 font-medium transition disabled:pointer-events-none disabled:opacity-40",
         size === "xs" ? "h-6 px-2 text-[11px]" : "h-7 px-2.5 text-xs",
         tones[tone],
         className,
