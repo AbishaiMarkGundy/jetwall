@@ -132,6 +132,13 @@ export interface SprintSettings {
   namePrefix: string;
 }
 
+/**
+ * How a team's Slack Workflow Builder webhook tags people. "user-variable": one post
+ * per recipient with their member ID in a `user` variable (type Slack user ID), the
+ * workflow's message being "{user} {text}". "text-only": one post, "@login" in the text.
+ */
+export type WorkflowMentions = "user-variable" | "text-only";
+
 export interface Team {
   id: string;
   name: string;
@@ -145,6 +152,7 @@ export interface Team {
   sprint: SprintSettings;
   wipLimits: Partial<Record<BoardColumnId, number>>;
   notify: TeamNotify;
+  workflowMentions: WorkflowMentions;
   /** Shared teams: bumped on every write; updates must name the rev they started from. */
   rev?: number;
 }
@@ -172,6 +180,7 @@ export function newTeam(name: string, members: string[] = []): Team {
     sprint: { ...DEFAULT_SPRINT },
     wipLimits: { needs_review: 6, in_review: 6 },
     notify: { ...DEFAULT_NOTIFY },
+    workflowMentions: "user-variable",
   };
 }
 
@@ -299,6 +308,7 @@ export function parseTeam(v: unknown, i = 0): Team | null {
       mirrorBlockersToChannel: bool(notify.mirrorBlockersToChannel, DEFAULT_NOTIFY.mirrorBlockersToChannel),
       prioritized: bool(notify.prioritized, DEFAULT_NOTIFY.prioritized),
     },
+    workflowMentions: o.workflowMentions === "text-only" ? "text-only" : "user-variable",
     ...(Number.isInteger(o.rev) && (o.rev as number) > 0 ? { rev: o.rev as number } : {}),
   };
 }

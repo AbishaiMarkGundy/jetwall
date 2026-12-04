@@ -100,7 +100,7 @@ Median time to first review, median time to merge, merge queue wait, throughput,
 
 ### Slack
 - **Nudges.** Four types: Stale PR, Unaddressed Comments, Reviewer Follow-Up, and Merge Queue Blocker/Eviction.
-  - **Sending:** press `n` on any row to see a preview first. Delivery is a DM through a bot (users are resolved via `users.lookupByEmail`) or a post through a webhook. A nudge goes to the PR author's team first, like digests: one post to the team's webhook (mentioning every recipient), or bot DMs with the team's channel as the fallback; otherwise to your Slack delivery settings. A team's notification toggles apply, and Workflow Builder webhooks get the whole message as text.
+  - **Sending:** press `n` on any row to see a preview first. Delivery is a DM through a bot (users are resolved via `users.lookupByEmail`) or a post through a webhook. A nudge goes to the PR author's team first, like digests: one post to the team's webhook (mentioning every recipient), or bot DMs with the team's channel as the fallback; otherwise to your Slack delivery settings. A team's notification toggles apply. Workflow Builder webhooks get readable plain text (no Slack markup, links on their own lines) and, per recipient, a real @mention (see [Slack identities](#slack-identities-and-mentions)).
   - **Cooldowns:** manual nudges have a per-PR cooldown.
 - **Daily team digest.** A post to each team's channel covering sprint progress, needs-review (with @mentions and stale markers), blockers, ready-to-merge, and WIP-limit breaches. Preview it or post it from **Settings → Teams**.
 - **Per-team preferences.** Each team can switch off individual nudge types, and can mirror queue blockers into its team channel.
@@ -136,7 +136,7 @@ Every page also works on a phone-sized screen.
 All configuration lives in your browser (`localStorage`) or in the server environment. There is no database. **Settings** covers:
 
 - **Repositories, repo groups, and teams.** Teams have members (importable from a GitHub team), a sprint cadence, WIP limits, a Slack channel or webhook, and notification toggles.
-- **Slack identity mapping:** GitHub login → Slack ID or email.
+- **Slack identities:** each person's Slack member ID, shared by everyone on the instance (Settings → Teams, or **My Slack ID** in the sidebar). The old browser-only map is read-only and can be imported.
 - **SLA timers and Slack delivery mode.**
 - **Export and import** as JSON. Secrets are never exported.
 
@@ -196,6 +196,16 @@ When OAuth is configured, jetwall is multi-user out of the box:
 
 ### Slack
 Choose a mode under **Settings → Slack delivery**. The default is **Server env**, which uses `SLACK_BOT_TOKEN` (scopes `chat:write`, `users:read.email`) or `SLACK_WEBHOOK_URL`. Alternatively, use your own bot token or webhook. Teams can set their own channel or webhook for digests, queue-blocker mirrors and manual nudges. In production, sending with the server's credentials or a team's webhook requires a signed-in session.
+
+#### Slack identities and mentions
+jetwall needs each person's Slack **member ID** to tag them. It is stored in the shared team store, keyed by GitHub login: one person, one ID, across all teams.
+
+- **Finding a member ID:** in Slack, click the person's name → **View full profile** → **⋮** → **Copy member ID**. It starts with `U` or `W` (for example `U012ABCDEF`). IDs starting with `T`, `E` or `C` are workspace or channel IDs and are refused.
+- **Who can set it:** anyone can set their own (**My Slack ID** in the sidebar). Members of a team can set IDs for their teammates in **Settings → Teams → *team* → Slack identities**. Approvers can set anyone's, and only approvers can remove someone else's. Saves use a revision like team edits (a stale save is refused), and History records who changed whose ID, never the ID itself.
+- **Lookup order:** shared identities, then `slackMembers` in the server's `JETWALL_CONFIG`, then the browser's own legacy map.
+- **Workflow Builder webhooks (one-time change):** Slack workflows show the `text` variable literally, so `<@U…>` never becomes a mention. Open the team's workflow, **add a variable `user` with data type *Slack user ID***, and set the message to `{user} {text}`. jetwall then sends one post per recipient as `{"text": …, "user": "U…"}`. People without an ID get `@login` in the text instead and are reported as not tagged. Digests have no single recipient and send only `text`.
+- **Workflows without a `user` variable:** set the team's **Workflow mentions** to *Text only* to keep a single post with `@login` names (message: `{text}`).
+- With a bot token, delivery is unchanged: `<@ID>` mentions and DMs, using the same identities.
 
 See [`.env.example`](.env.example) for every variable.
 

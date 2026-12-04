@@ -7,6 +7,8 @@ import { useMe } from "@/hooks/useGitHubData";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
 import { demoPulls } from "@/lib/demo";
 import { TeamsSettings } from "./TeamsSettings";
+import { LocalMapImport } from "../slack/IdentityEditor";
+import { useSlackIdentities } from "@/hooks/useSlackIdentities";
 import { RepositoriesSettings, repositoriesHint } from "./RepositoriesSettings";
 import { cx } from "@/lib/format";
 import { DEFAULT_SLA, LOGIN_RE, type MergeMethod, type SlaRules } from "@/lib/config";
@@ -89,6 +91,8 @@ export function SettingsView() {
   };
 
   const slackLogins = Object.keys(config.slackMembers);
+  const identities = useSlackIdentities();
+  const sharedIds = !!identities.data && identities.data.backend !== "none";
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -165,7 +169,11 @@ export function SettingsView() {
         <TeamsSettings />
       </Card>
 
-      <Card id="slack-map" title="Slack identity mapping" hint="Map GitHub logins to a Slack member ID (U012ABC…) or a Slack email (resolved with users.lookupByEmail when a bot token is set).">
+      <Card id="slack-map" title="Slack identity mapping" hint={sharedIds ? "Slack IDs are shared per person in Settings → Teams. This browser's old map is a fallback." : "Map GitHub logins to a Slack member ID (U012ABC…) or a Slack email (resolved with users.lookupByEmail when a bot token is set)."}>
+        {sharedIds ? (
+          <LocalMapImport />
+        ) : (
+          <>
         <div className="flex gap-2">
           <input value={mapLogin} onChange={(e) => setMapLogin(e.target.value)} placeholder="github-login" className={cx(input, "w-40 font-mono")} />
           <input value={mapValue} onChange={(e) => setMapValue(e.target.value)} placeholder="U012ABCDEF or name@company.com" className={cx(input, "flex-1 font-mono")} />
@@ -192,7 +200,9 @@ export function SettingsView() {
             </tbody>
           </table>
         )}
-      </Card>
+                </>
+        )}
+</Card>
 
       <Card id="slack" title="Slack delivery" hint="Where nudges are sent from.">
         <div className="mb-3 flex rounded-md border border-line bg-canvas/60 p-0.5 text-xs w-fit">

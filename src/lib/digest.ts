@@ -70,8 +70,53 @@ function bar(fraction: number, width = 14) {
   return "█".repeat(filled) + "░".repeat(width - filled);
 }
 
-/** `mention(login)` turns a GitHub login into "<@U123>" or "@login". */
-export function buildDigestMessage(d: TeamDigest, mention: (login: string) => string, appUrl?: string): SlackMessage {
+const flat = (s: string) => s.replace(/\s+/g, " ").replace(/[<>]/g, "").trim();
+
+/**
+ * The digest for Workflow Builder webhooks, which show text literally: no mrkdwn,
+ * links as bare URLs on their own lines. `mention(login)` gives "@handle" or "@login".
+ */
+export function buildDigestPlainText(d: TeamDigest, mention: (login: string) => string, appUrl?: string): string {
+  const pct = d.progress.total ? Math.round((d.progress.done / d.progress.total) * 100) : 0;
+  const lines = [
+    `📋 ${d.team.name} · daily digest`,
+    `${flat(d.sprint.name)} · ${d.sprint.range} · day ${d.sprint.day}/${d.sprint.totalDays} · ${d.sprint.daysLeft} day(s) left`,
+    `Sprint progress: ${d.progress.done}/${d.progress.total} PRs merged (${pct}%)`,
+  ];
+  const section = (title: string, items: [string, string][], empty: string | null) => {
+    if (!items.length && empty === null) return;
+    lines.push("", title);
+    if (!items.length) lines.push(empty!);
+    for (const [line, url] of items.slice(0, 8)) lines.push(`- ${line}`, `  ${url}`);
+    if (items.length > 8) lines.push(`…and ${items.length - 8} more`);
+  };
+  const who = (r: string) => (r.startsWith("@") ? r : mention(r));
+  section(
+    `Needs review (${d.needsReview.length})`,
+    d.needsReview.map(({ pr, requested, stale }) => [`${pr.repo.split("/")[1]}#${pr.number} ${flat(pr.title)}${stale ? " (stale)" : ""} → ${requested.map(who).join(" ")}`, pr.url]),
+    "Review queue is clear.",
+  );
+  section(
+    `Blockers (${d.blockers.length})`,
+    d.blockers.map(({ card, reasons }) => [`${card.key} ${flat(card.title)} · ${mention(card.author)} · ${reasons.join(", ")}`, card.url]),
+    "Nothing blocked.",
+  );
+  section(`Ready to merge (${d.readyToMerge.length})`, d.readyToMerge.map((p) => [`${p.repo.split("/")[1]}#${p.number} ${flat(p.title)} · ${mention(p.author.login)}`, p.url]), null);
+  if (d.wipBreaches.length) {
+    lines.push("", "WIP limits exceeded", ...d.wipBreaches.map((w) => `- ${COLUMN_META[w.column].label}: ${w.count} / ${w.limit}`));
+  }
+  if (appUrl) {
+    const base = appUrl.replace(/\/$/, "");
+    lines.push("", `Sprint board: ${base}/board?team=${encodeURIComponent(d.team.id)}`, `Team inbox: ${base}/inbox?view=team:${encodeURIComponent(d.team.id)}`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * `mention(login)` turns a GitHub login into "<@U123>" or "@login" (mrkdwn);
+ * `plainMention` is for the plain-text copy ("@handle" or "@login").
+ */
+export function buildDigestMessage(d: TeamDigest, mention: (login: string) => string, appUrl?: string, plainMention: (login: string) => string = (l) => `@${l}`): SlackMessage {
   const pct = d.progress.total ? d.progress.done / d.progress.total : 0;
   const blocks: unknown[] = [
     { type: "header", text: { type: "plain_text", text: `${d.team.name} · daily digest` } },
@@ -132,5 +177,6 @@ export function buildDigestMessage(d: TeamDigest, mention: (login: string) => st
   return {
     text: `${d.team.name} digest: ${d.progress.done}/${d.progress.total} merged, ${d.needsReview.length} need review, ${d.blockers.length} blocked`,
     blocks,
+    plainText: buildDigestPlainText(d, plainMention, appUrl),
   };
 }

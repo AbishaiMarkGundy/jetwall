@@ -2,7 +2,8 @@ import "server-only";
 import { createGitHubClient, fetchPullStates, type PullStatus } from "@/lib/github/fetchers";
 import { bumpMessage, type PriorityItem } from "@/lib/mergeRank";
 import type { SlackMessage } from "@/lib/slack/blocks";
-import { postChannelMessage, resolveSlackTarget, routeNudge } from "@/lib/slack/send";
+import { memberIdFor, postChannelMessage, resolveSlackTarget, routeNudge } from "@/lib/slack/send";
+import { deliveryMembers } from "./slackMembers";
 import { registryTeams } from "./registry";
 
 /** PR states from GitHub, with the caller's token (only on writes: reads never call GitHub). */
@@ -20,6 +21,8 @@ export async function notifyBump(item: PriorityItem, rank: number): Promise<void
   if (route.kind === "skipped" || !route.team) return;
   const text = bumpMessage(item.by, item, rank, item.reason);
   const t = route.target;
-  const res = await postChannelMessage({ text } as SlackMessage, { botToken: t.botToken, channel: t.fallbackChannel, webhookUrl: t.webhookUrl });
+  // Tag the PR's author through the workflow's `user` variable when the team uses it.
+  const user = route.team.workflowMentions === "user-variable" ? memberIdFor(await deliveryMembers(), item.author) : null;
+  const res = await postChannelMessage({ text, plainText: text } as SlackMessage, { botToken: t.botToken, channel: t.fallbackChannel, webhookUrl: t.webhookUrl }, { user });
   if (!res.ok) console.error(`[jetwall] prioritized message for ${item.repo}#${item.number} not sent: ${res.error}`);
 }

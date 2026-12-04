@@ -11,6 +11,7 @@ import { useHotkeys } from "@/hooks/useHotkeys";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
 import { cx } from "@/lib/format";
 import { ThemeMenu } from "./ui/ThemePicker";
+import { MySlackId } from "./slack/IdentityEditor";
 import { CommandPalette } from "./CommandPalette";
 import { NudgeCenter } from "./NudgeCenter";
 import { RateLimitBanner } from "./RateLimitBanner";
@@ -114,6 +115,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Search className="size-[18px]" />
               </button>
             </Tip>
+            {(me.data?.signedIn || config.demoMode || (me.data && !me.data.authConfigured)) && <MySlackId />}
             {me.data?.signedIn ? (
               <Tip side="right" label={`Signed in as ${me.data.login ?? "GitHub user"}. Click to sign out`}>
                 <button onClick={() => void signOut({ redirectTo: withBase("/signed-out") })} className="rounded-md p-2 text-mute hover:bg-panel hover:text-clu" aria-label="Sign out">

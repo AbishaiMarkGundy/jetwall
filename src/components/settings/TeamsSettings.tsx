@@ -5,6 +5,7 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, Download, Eye, G
 import { useEffect, useMemo, useState } from "react";
 import { useHistory, usePulls, useTeamMembersImport } from "@/hooks/useGitHubData";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
+import { useIdentityLookup } from "@/hooks/useSlackIdentities";
 import { COLUMN_META } from "@/lib/board";
 import { BOARD_COLUMNS, LOGIN_RE, newTeam, type Team, type TeamNotify } from "@/lib/config";
 import { buildDigestMessage, buildTeamDigest } from "@/lib/digest";
@@ -26,6 +27,7 @@ import type { SlackMessage } from "@/lib/slack/blocks";
 import { BlockPreview } from "../NudgeCenter";
 import { Button, Pill } from "../ui/primitives";
 import { useToast } from "../ui/Toast";
+import { MemberIdentities } from "../slack/IdentityEditor";
 import { ListEditor } from "../ui/ListEditor";
 import { withBase } from "@/lib/basePath";
 
@@ -72,7 +74,7 @@ export function TeamsSettings() {
   };
   const [openId, setOpenId] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [digest, setDigest] = useState<{ team: Team; msg: SlackMessage } | null>(null);
+  const [digest, setDigest] = useState<{ team: Team; msg: SlackMessage; names: Record<string, string> } | null>(null);
   const [sending, setSending] = useState(false);
   const pulls = usePulls();
   const history = useHistory(30);
@@ -146,12 +148,13 @@ export function TeamsSettings() {
     setName("");
   };
 
+  const lookup = useIdentityLookup();
   const mention = useMemo(() => {
     return (login: string) => {
-      const m = Object.entries(config.slackMembers).find(([k]) => k.toLowerCase() === login.toLowerCase())?.[1];
-      return m?.slackId ? `<@${m.slackId}>` : `@${login}`;
+      const id = lookup(login).slackId;
+      return id ? `<@${id}>` : `@${login}`;
     };
-  }, [config.slackMembers]);
+  }, [lookup]);
 
   const previewDigest = (team: Team) => {
     if (!pulls.data || !history.data) {
@@ -159,7 +162,12 @@ export function TeamsSettings() {
       return;
     }
     const d = buildTeamDigest(team, pulls.data.pulls, history.data.merged, config.sla);
-    setDigest({ team, msg: buildDigestMessage(d, mention, window.location.origin + withBase("")) });
+    const names: Record<string, string> = {};
+    for (const l of team.members) {
+      const id = lookup(l);
+      if (id.slackId) names[id.slackId] = id.handle || l;
+    }
+    setDigest({ team, names, msg: buildDigestMessage(d, mention, window.location.origin + withBase("")) });
   };
 
   const sendDigest = async (team: Team) => {
@@ -340,6 +348,24 @@ export function TeamsSettings() {
                 </div>
 
                 <div>
+                  <label className={label}>Mentions through a Slack workflow webhook</label>
+                  <div className="flex flex-wrap items-start gap-3">
+                    <select value={t.workflowMentions} onChange={(e) => setTeam(t.id, { workflowMentions: e.target.value === "text-only" ? "text-only" : "user-variable" })}
+                      aria-label="How workflow posts tag people" className={cx(input, "w-auto")}>
+                      <option value="user-variable">Tag people (user variable)</option>
+                      <option value="text-only">Text only (@login, nobody tagged)</option>
+                    </select>
+                    <p className="min-w-0 flex-1 text-[11px] text-sub/70">
+                      {t.workflowMentions === "text-only" ? (
+                        <>One post per nudge. Workflow variable: <code className="font-mono text-ink">text</code>; message: <code className="font-mono text-ink">{"{text}"}</code>.</>
+                      ) : (
+                        <>One post per person. Workflow variables: <code className="font-mono text-ink">text</code> (Text) and <code className="font-mono text-ink">user</code> (Slack user ID); message: <code className="font-mono text-ink">{"{user} {text}"}</code>. Digests send only <code className="font-mono text-ink">text</code>.</>
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                <div>
                   <label className={label}>Notifications</label>
                   <div className="grid gap-1.5 sm:grid-cols-2">
                     {(Object.keys(NOTIFY_LABEL) as (keyof TeamNotify)[]).map((k) => (
@@ -380,6 +406,12 @@ export function TeamsSettings() {
                 </div>}
               </fieldset>
             )}
+            {open && t.id !== "demo-open-source" && (
+              <div className="border-t border-line p-3 text-xs">
+                <label className={label}>Slack identities</label>
+                <MemberIdentities members={t.members.slice(0, 60)} />
+              </div>
+            )}
             {open && usingDemoTeams && (
               <div className="border-t border-line px-3 py-2">
                 <Button tone="cyan" onClick={() => previewDigest(t)}><Eye className="size-3.5" /> Preview digest</Button>
@@ -401,7 +433,7 @@ export function TeamsSettings() {
                   <Dialog.Title className="text-sm font-semibold">{digest.team.name} · daily digest preview</Dialog.Title>
                   <Dialog.Close className="ml-auto text-mute hover:text-ink" aria-label="Close"><X className="size-4" /></Dialog.Close>
                 </div>
-                <div className="p-4"><BlockPreview blocks={digest.msg.blocks as never[]} /></div>
+                <div className="p-4"><BlockPreview blocks={digest.msg.blocks as never[]} names={digest.names} /></div>
                 <div className="flex items-center gap-2 border-t border-line px-4 py-3">
                   <span className="text-[11px] text-mute">
                     {config.demoMode ? "Demo mode: nothing will be sent" : `To ${digest.team.slackWebhookUrl ? "the team webhook" : digest.team.slackChannel || "the default Slack destination"}`}

@@ -5,6 +5,7 @@ import { fileStorage } from "./file";
 import { canUseInCluster, inClusterNamespace, inClusterRequest, kubernetesStorage } from "./kubernetes";
 import { docBackend, type Change } from "./store";
 import type { Priorities } from "@/lib/mergeRank";
+import type { SlackIdentities } from "@/lib/slackIdentity";
 
 export interface Actor {
   login: string;
@@ -29,6 +30,10 @@ export interface Backend {
   readPriorities(): Promise<Priorities>;
   /** Atomic read-modify-write of the priorities only. `fn` may run more than once (retries) and may throw. */
   updatePriorities(fn: (p: Priorities) => Priorities): Promise<Priorities>;
+  /** Shared Slack identities, with the teams that decide who may edit whom. */
+  readIdentities(): Promise<{ identities: SlackIdentities; teams: Team[] }>;
+  /** Atomic read-modify-write of the identities only. `fn` may run more than once and may throw. */
+  updateIdentities(fn: (s: SlackIdentities, teams: Team[]) => SlackIdentities): Promise<SlackIdentities>;
 }
 
 let cached: { key: string; backend: Backend | null } | null = null;
@@ -118,6 +123,18 @@ export async function registryRepos(): Promise<string[] | null> {
     return (await b.read(null)).repos;
   } catch (err) {
     console.error("[jetwall] shared repo list read failed:", err);
+    return null;
+  }
+}
+
+/** Shared Slack identities for delivery (unredacted); null when there's no shared store. */
+export async function registryIdentities(): Promise<SlackIdentities["members"] | null> {
+  const b = registryBackend();
+  if (!b) return null;
+  try {
+    return (await b.readIdentities()).identities.members;
+  } catch (err) {
+    console.error("[jetwall] Slack identity read failed:", err);
     return null;
   }
 }

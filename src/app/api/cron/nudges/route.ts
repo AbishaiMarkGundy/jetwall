@@ -13,7 +13,8 @@ import { applyTeamPreferences, dueNudges } from "@/lib/nudges";
 import { buildNudgeMessage } from "@/lib/slack/blocks";
 import { cronAuthorized, resolveGitHubToken, serverGitHubToken } from "@/lib/server/token";
 import { cronWorkspace } from "@/lib/server/workspace";
-import { deliverNudge, postChannelMessage, resolveSlackTarget, type Delivery } from "@/lib/slack/send";
+import { deliverNudge, memberIdFor, postChannelMessage, resolveSlackTarget, type Delivery } from "@/lib/slack/send";
+import { deliveryMembers } from "@/lib/server/slackMembers";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
 async function handle(req: Request) {
@@ -44,21 +45,22 @@ async function handle(req: Request) {
   const due = applyTeamPreferences(dueNudges(pulls, config.sla, { windowMinutes, repeatEveryHours }), config.teams);
   const target = resolveSlackTarget(null); // cron always uses server-side Slack credentials
   const appUrl = process.env.JETWALL_APP_URL || url.origin;
+  const members = await deliveryMembers(config.slackMembers);
 
   const results = await Promise.all(
     due.map(async (n) => {
-      const r = await deliverNudge(n, config.slackMembers, target, { dryRun, appUrl });
+      const r = await deliverNudge(n, members, target, { dryRun, appUrl });
       // Mirror merge-queue blockers into the author's team channel.
       const team = n.kind === "QUEUE_BLOCKER" ? teamOf(config.teams, n.author) : undefined;
       let mirror: Delivery | null = null;
       if (team?.notify.mirrorBlockersToChannel && (team.slackChannel || team.slackWebhookUrl)) {
         mirror = dryRun
           ? { recipient: team.slackChannel || "team webhook", via: "channel", ok: true }
-          : await postChannelMessage(buildNudgeMessage(n, [`@${n.author}`], { appUrl }), {
-              botToken: target.botToken,
-              channel: team.slackChannel || null,
-              webhookUrl: team.slackWebhookUrl || null,
-            });
+          : await postChannelMessage(
+              buildNudgeMessage(n, [`@${n.author}`], { appUrl }),
+              { botToken: target.botToken, channel: team.slackChannel || null, webhookUrl: team.slackWebhookUrl || null },
+              { user: team.workflowMentions === "user-variable" ? memberIdFor(members, n.author) : null },
+            );
       }
       return { ...r, mirror };
     }),

@@ -5,6 +5,8 @@ import { NUDGE_LABEL, type Nudge } from "../nudges";
 export interface SlackMessage {
   text: string; // notification / fallback text
   blocks: unknown[];
+  /** The same message for Workflow Builder webhooks, which show text literally (no mrkdwn). */
+  plainText?: string;
 }
 
 const EMOJI: Record<Nudge["kind"], string> = {
@@ -20,7 +22,7 @@ function headline(n: Nudge, mentions: string): string {
   const pr = `<${n.url}|${esc(n.repo)}#${n.number}>`;
   switch (n.kind) {
     case "STALE_PR":
-      return `${mentions} ${pr} has been waiting on review for *${n.idleHours ?? "?"}h*.`;
+      return n.idleHours != null ? `${mentions} ${pr} has been waiting on review for *${n.idleHours}h*.` : `${mentions} ${pr} is waiting on review.`;
     case "UNADDRESSED_COMMENTS":
       return `${mentions} ${pr} has *${n.threads?.length ?? 0} unresolved review thread(s)* waiting on your reply.`;
     case "REVIEWER_FOLLOW_UP":
@@ -32,22 +34,46 @@ function headline(n: Nudge, mentions: string): string {
   }
 }
 
+const PLAIN_EMOJI: Record<Nudge["kind"], string> = {
+  STALE_PR: "⏳",
+  UNADDRESSED_COMMENTS: "💬",
+  REVIEWER_FOLLOW_UP: "↩️",
+  QUEUE_BLOCKER: "🚨",
+};
+
+/** One line of user content for plain text: no line breaks, no Slack link or mention syntax. */
+const flat = (s: string) => s.replace(/\s+/g, " ").replace(/<([^>|]*)\|([^>]*)>/g, "$2 ($1)").replace(/[<>]/g, "").trim();
+
+function plainDetail(n: Nudge): string {
+  const by = `by ${n.author}`;
+  switch (n.kind) {
+    case "STALE_PR":
+      return n.idleHours != null ? `Waiting on review for ${n.idleHours}h · ${by}` : `Waiting on review · ${by}`;
+    case "UNADDRESSED_COMMENTS":
+      return `${n.threads?.length ?? 0} unresolved review thread(s) waiting on a reply · ${by}`;
+    case "REVIEWER_FOLLOW_UP":
+      return `${n.author} replied to your review thread(s). Ready for another look?`;
+    case "QUEUE_BLOCKER":
+      return n.queue?.position
+        ? `Blocking the merge queue at #${n.queue.position} (${n.queue.state.toLowerCase()}) · ${by}`
+        : `Evicted from the merge queue${n.queue?.reason ? ` (${n.queue.reason.toLowerCase().replace(/_/g, " ")})` : ""} · ${by}`;
+  }
+}
+
 /**
- * The whole nudge as one Slack mrkdwn string (reason, PR link, thread excerpts,
- * recipients), for destinations that take only `text`, like Workflow Builder webhooks.
+ * The nudge for Workflow Builder webhooks, which show `text` exactly as sent: no
+ * mrkdwn, no <url|label> links (bare URLs on their own lines). Mentions aren't in
+ * it: the workflow puts the `user` variable in front, or the caller prefixes "@login".
  */
-export function buildNudgeText(n: Nudge, mentions: string[], opts: { appUrl?: string } = {}): string {
-  const lines = [
-    `${EMOJI[n.kind]} *jetwall* · ${NUDGE_LABEL[n.kind]}`,
-    headline(n, mentions.join(" ")),
-    `*<${n.url}|${esc(n.title)}>* by ${esc(n.author)} · ${esc(n.repo)}`,
-  ];
-  if (n.reason) lines.push(`_${esc(n.reason)}_`);
-  for (const t of n.threads ?? []) lines.push(`• <${t.url}|${esc(t.path ?? "comment")}>: _${esc(t.author)}_: ${esc(t.excerpt)}`);
-  const links = [`<${n.threads?.[0]?.url ?? n.url}|${n.threads?.length ? "Open threads" : "Open PR"}>`];
-  if (n.kind === "QUEUE_BLOCKER") links.push(`<${n.url}/checks|Checks>`);
-  if (opts.appUrl) links.push(`<${opts.appUrl.replace(/\/$/, "")}${n.kind === "QUEUE_BLOCKER" ? "/queue" : "/inbox"}|${n.kind === "QUEUE_BLOCKER" ? "View queue" : "Open in jetwall"}>`);
-  lines.push(links.join(" · "));
+export function buildNudgePlainText(n: Nudge, opts: { appUrl?: string } = {}): string {
+  const lines = [`${PLAIN_EMOJI[n.kind]} ${NUDGE_LABEL[n.kind]} · ${n.repo}#${n.number}`, flat(n.title), plainDetail(n)];
+  if (n.teams.length) lines.push(`For: ${n.teams.map((t) => `@${t}`).join(" ")}`);
+  for (const t of n.threads ?? []) {
+    lines.push(`- ${flat(t.path ?? "comment")}: ${flat(t.author)}: ${flat(t.excerpt)}`, `  ${t.url}`);
+  }
+  lines.push(`PR: ${n.url}`);
+  if (n.kind === "QUEUE_BLOCKER") lines.push(`Checks: ${n.url}/checks`);
+  if (opts.appUrl) lines.push(`jetwall: ${opts.appUrl.replace(/\/$/, "")}${n.kind === "QUEUE_BLOCKER" ? "/queue" : "/inbox"}`);
   return lines.join("\n");
 }
 
@@ -99,5 +125,5 @@ export function buildNudgeMessage(n: Nudge, mentions: string[], opts: { appUrl?:
   blocks.push({ type: "actions", elements: buttons });
 
   const plain = `${NUDGE_LABEL[n.kind]}: ${esc(n.repo)}#${n.number} ${esc(n.title)}`;
-  return { text: `${m ? `${m} ` : ""}${plain}`, blocks };
+  return { text: `${m ? `${m} ` : ""}${plain}`, blocks, plainText: buildNudgePlainText(n, opts) };
 }
