@@ -249,3 +249,7 @@ npm run lint && npm run typecheck && npm run build
 CI ([`ci.yml`](.github/workflows/ci.yml)) runs lint, typecheck, tests, and the build on Ubuntu, Windows, and macOS. It also renders the Kubernetes manifests and validates them with kubeconform.
 
 **Desktop releases.** Pushing a `v*` tag (for example `git tag v0.2.0 && git push origin v0.2.0`) runs [`desktop.yml`](.github/workflows/desktop.yml). It builds the macOS DMGs and the Windows installer and attaches them to a GitHub Release, which is where the download links above point. The desktop app ([`desktop/main.cjs`](desktop/main.cjs)) is a small Electron shell. It runs the same standalone Next.js server as the Docker image, using Electron's built-in Node. To sign and notarize the builds, set electron-builder's `CSC_LINK`, `CSC_KEY_PASSWORD` and `APPLE_*` secrets, and change `identity` in [`electron-builder.yml`](electron-builder.yml).
+
+## License
+
+[MIT](LICENSE)
