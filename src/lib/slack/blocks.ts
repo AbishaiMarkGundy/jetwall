@@ -32,6 +32,25 @@ function headline(n: Nudge, mentions: string): string {
   }
 }
 
+/**
+ * The whole nudge as one Slack mrkdwn string (reason, PR link, thread excerpts,
+ * recipients), for destinations that take only `text`, like Workflow Builder webhooks.
+ */
+export function buildNudgeText(n: Nudge, mentions: string[], opts: { appUrl?: string } = {}): string {
+  const lines = [
+    `${EMOJI[n.kind]} *jetwall* · ${NUDGE_LABEL[n.kind]}`,
+    headline(n, mentions.join(" ")),
+    `*<${n.url}|${esc(n.title)}>* by ${esc(n.author)} · ${esc(n.repo)}`,
+  ];
+  if (n.reason) lines.push(`_${esc(n.reason)}_`);
+  for (const t of n.threads ?? []) lines.push(`• <${t.url}|${esc(t.path ?? "comment")}>: _${esc(t.author)}_: ${esc(t.excerpt)}`);
+  const links = [`<${n.threads?.[0]?.url ?? n.url}|${n.threads?.length ? "Open threads" : "Open PR"}>`];
+  if (n.kind === "QUEUE_BLOCKER") links.push(`<${n.url}/checks|Checks>`);
+  if (opts.appUrl) links.push(`<${opts.appUrl.replace(/\/$/, "")}${n.kind === "QUEUE_BLOCKER" ? "/queue" : "/inbox"}|${n.kind === "QUEUE_BLOCKER" ? "View queue" : "Open in jetwall"}>`);
+  lines.push(links.join(" · "));
+  return lines.join("\n");
+}
+
 export function buildNudgeMessage(n: Nudge, mentions: string[], opts: { appUrl?: string } = {}): SlackMessage {
   const m = mentions.join(" ");
   const head = headline(n, m);

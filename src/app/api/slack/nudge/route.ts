@@ -1,7 +1,8 @@
 import { LOGIN_RE, parseConfig } from "@/lib/config";
 import type { Nudge, NudgeKind } from "@/lib/nudges";
+import { registryTeams } from "@/lib/server/registry";
 import { resolveGitHubToken } from "@/lib/server/token";
-import { deliverNudge, resolveSlackTarget } from "@/lib/slack/send";
+import { deliverNudge, describeRoute, resolveSlackTarget, routeNudge } from "@/lib/slack/send";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
 const KINDS = new Set<NudgeKind>(["STALE_PR", "UNADDRESSED_COMMENTS", "REVIEWER_FOLLOW_UP", "QUEUE_BLOCKER"]);
@@ -56,20 +57,29 @@ export async function POST(req: Request) {
     return Response.json({ error: "Nudge has no recipients" }, { status: 400 });
   }
   const config = parseConfig({ slackMembers: body.slackMembers, slack: body.slack });
-  const target = resolveSlackTarget(config.slack);
   const dryRun = !!body.dryRun;
+  // Like digests and queue-blocker mirrors: the PR author's team (from the shared
+  // registry, which holds its webhook server-side) first, else the server's or the
+  // user's own Slack settings.
+  const route = routeNudge(nudge, await registryTeams(), resolveSlackTarget(config.slack));
+  if (route.kind === "skipped") {
+    return Response.json({ dryRun, nudge, skipped: true, route: describeRoute(route), deliveries: [], reason: `${route.team.name} has this kind of nudge turned off` });
+  }
 
-  // Sending with the server's own Slack credentials requires a signed-in
-  // GitHub session in production, so a public deployment can't be used as an
-  // open relay. User-supplied bot tokens / webhooks are the caller's own.
-  if (!dryRun && config.slack.mode === "server" && process.env.NODE_ENV === "production") {
+  // Sending with server-held Slack credentials (the server's own, or a team's
+  // webhook) requires a signed-in GitHub session in production, so a public
+  // deployment can't be used as an open relay. User-supplied bot tokens /
+  // webhooks are the caller's own.
+  const serverHeld = config.slack.mode === "server" || route.kind === "team-webhook";
+  if (!dryRun && serverHeld && process.env.NODE_ENV === "production") {
     const { source } = await resolveGitHubToken(req);
     if (source !== "session") {
       return Response.json({ error: "Sign in with GitHub to send nudges with the server's Slack credentials" }, { status: 401 });
     }
   }
   const appUrl = process.env.JETWALL_APP_URL || new URL(req.url).origin;
-  const result = await deliverNudge(nudge, config.slackMembers, target, { dryRun, appUrl });
+  const result = await deliverNudge(nudge, config.slackMembers, route.target, { dryRun, appUrl });
   const ok = result.dryRun || result.deliveries.every((d) => d.ok);
-  return Response.json(result, { status: ok ? 200 : 207 });
+  // `route.target` holds the webhook URL: only its description goes back to the browser.
+  return Response.json({ ...result, route: describeRoute(route) }, { status: ok ? 200 : 207 });
 }

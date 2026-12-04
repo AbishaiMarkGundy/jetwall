@@ -249,10 +249,13 @@ const PREF: Record<NudgeKind, keyof TeamNotify> = {
   QUEUE_BLOCKER: "queueBlocker",
 };
 
+/** Whether a team wants this kind of nudge (its notify toggles). */
+export const teamWants = (team: Team, kind: NudgeKind) => team.notify[PREF[kind]];
+
 /** Drop nudges a PR author's team has switched off. PRs outside every team keep all nudges. */
 export function applyTeamPreferences(nudges: Nudge[], teams: Team[]): Nudge[] {
   return nudges.filter((n) => {
     const team = teamOf(teams, n.author);
-    return !team || team.notify[PREF[n.kind]];
+    return !team || teamWants(team, n.kind);
   });
 }
