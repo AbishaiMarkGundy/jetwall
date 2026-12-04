@@ -9,7 +9,7 @@ import { Button, EmptyState, GithubIcon } from "./ui/primitives";
 
 /** Renders the right call-to-action when there's nothing to show yet. Returns null when all good. */
 export function ConnectGate({ error, needsRepos = true }: { error?: unknown; needsRepos?: boolean }) {
-  const { config, update, hydrated } = useWorkspaceConfig();
+  const { config, update, hydrated, repos, reposReady, sharedRepos } = useWorkspaceConfig();
   const me = useMe();
   if (!hydrated || config.demoMode) return null;
 
@@ -35,10 +35,13 @@ export function ConnectGate({ error, needsRepos = true }: { error?: unknown; nee
       </EmptyState>
     );
   }
-  if (needsRepos && config.repos.length === 0) {
+  if (needsRepos && reposReady && repos.length === 0) {
     return (
       <EmptyState icon={<Settings className="size-6" />} title="Add repositories to your scope">
-        <p>Pick the <code>owner/repo</code>s jetwall should watch. They&apos;re stored in this browser only.</p>
+        <p>
+          Pick the <code>owner/repo</code>s jetwall should watch.{" "}
+          {sharedRepos && sharedRepos.backend !== "none" ? "Repos you add are shared with everyone on this jetwall who can see them." : "They're stored in this browser only."}
+        </p>
         <div className="mt-4 flex justify-center gap-2">
           <Link href="/settings"><Button tone="cyan">Open Settings</Button></Link>
           <Button tone="amber" onClick={() => update({ demoMode: true })}><FlaskConical className="size-3.5" /> Demo Mode</Button>

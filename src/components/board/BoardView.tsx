@@ -124,7 +124,7 @@ function Card({ card, now, dragging, onDragStart, onDragEnd, onOpen }: {
 export function BoardView() {
   const params = useSearchParams();
   const router = useRouter();
-  const { config, teams, hydrated, prefs, setPref } = useWorkspaceConfig();
+  const { config, teams, hydrated, prefs, setPref, repos, reposReady } = useWorkspaceConfig();
   const pulls = usePulls();
   const queues = useQueues();
   const action = useQueueAction();
@@ -227,7 +227,7 @@ export function BoardView() {
 
   const drawerPr = drawerId ? (pulls.data?.pulls.find((p) => p.id === drawerId) ?? null) : null;
   const prog = sprint && now ? sprintProgress(sprint, now) : null;
-  const ready = hydrated && (config.demoMode || config.repos.length > 0);
+  const ready = hydrated && reposReady && (config.demoMode || repos.length > 0);
 
   if (hydrated && !teams.length) {
     return (

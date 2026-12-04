@@ -8,6 +8,8 @@ export interface RegistryDoc {
   version: 1;
   teams: Team[];
   proposals: TeamProposal[];
+  /** The instance's shared repo list: onboarded once, visible to everyone who can see each repo. */
+  repos: string[];
 }
 
 /**
@@ -22,7 +24,24 @@ export interface DocStorage {
   update(fn: (doc: RegistryDoc) => RegistryDoc): Promise<RegistryDoc>;
 }
 
-export const EMPTY_DOC: RegistryDoc = { version: 1, teams: [], proposals: [] };
+export const EMPTY_DOC: RegistryDoc = { version: 1, teams: [], proposals: [], repos: [] };
+
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/** Valid `owner/name` slugs, de-duplicated case-insensitively (GitHub names are). */
+export function cleanRepos(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const r of v) {
+    if (typeof r !== "string" || !REPO_RE.test(r.trim())) continue;
+    const k = r.trim().toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(r.trim());
+  }
+  return out;
+}
 
 export function parseDoc(raw: unknown): RegistryDoc {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -30,6 +49,7 @@ export function parseDoc(raw: unknown): RegistryDoc {
     version: 1,
     teams: cleanTeams(o.teams),
     proposals: Array.isArray(o.proposals) ? (o.proposals as TeamProposal[]).filter((p) => p && typeof p.id === "string" && cleanTeams([p.team]).length === 1) : [],
+    repos: cleanRepos(o.repos),
   };
 }
 
@@ -47,7 +67,17 @@ export function docBackend(storage: DocStorage): Backend {
     location: storage.location,
     read: async () => {
       const d = await storage.read();
-      return { teams: d.teams, proposals: d.proposals };
+      return { teams: d.teams, proposals: d.proposals, repos: d.repos };
+    },
+    async addRepos(_actor: Actor, repos: string[]) {
+      const d = await storage.update((doc) => ({ ...doc, repos: cleanRepos([...doc.repos, ...repos]) }));
+      return d.repos;
+    },
+    async removeRepos(actor: Actor, repos: string[]) {
+      if (!isApprover(actor.login)) throw new Error("Only admins (JETWALL_ADMINS) can remove shared repos. Hide them for yourself with the repo picker instead.");
+      const drop = new Set(repos.map((r) => r.toLowerCase()));
+      const d = await storage.update((doc) => ({ ...doc, repos: doc.repos.filter((r) => !drop.has(r.toLowerCase())) }));
+      return d.repos;
     },
     async propose(actor: Actor, p: Change) {
       let created: TeamProposal | null = null;

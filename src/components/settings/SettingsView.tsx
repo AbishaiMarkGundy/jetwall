@@ -6,8 +6,8 @@ import { useRef, useState, type ReactNode } from "react";
 import { useMe } from "@/hooks/useGitHubData";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
 import { demoPulls } from "@/lib/demo";
-import { ListEditor } from "../ui/ListEditor";
 import { TeamsSettings } from "./TeamsSettings";
+import { RepositoriesSettings, repositoriesHint } from "./RepositoriesSettings";
 import { cx } from "@/lib/format";
 import { DEFAULT_SLA, LOGIN_RE, type MergeMethod, type SlaRules } from "@/lib/config";
 import { applyTeamPreferences, dueNudges, NUDGE_LABEL } from "@/lib/nudges";
@@ -16,7 +16,6 @@ import { useToast } from "../ui/Toast";
 import { withBase } from "@/lib/basePath";
 import { DEMO_ONLY } from "@/lib/demoOnly";
 
-const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 function Card({ id, title, hint, children }: { id?: string; title: string; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -34,7 +33,7 @@ const input = "h-8 rounded-md border border-line bg-canvas/60 px-2.5 text-xs tex
 interface PreviewRow { kind: string; pr: string; recipients: string[]; teams?: string[]; reason: string }
 
 export function SettingsView() {
-  const { config, update, replace, exportJson, teams } = useWorkspaceConfig();
+  const { config, update, replace, exportJson, teams, repos, sharedRepos } = useWorkspaceConfig();
   const me = useMe();
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -122,8 +121,8 @@ export function SettingsView() {
       </Card>
       )}
 
-      <Card id="repos" title="Repositories" hint="owner/repo. No limit: paste a list, one per line (commas and spaces work too). Invalid lines stay in the box.">
-        <ListEditor multiline items={config.repos} onChange={(repos) => update({ repos })} placeholder={"acme/api\nacme/web"} validate={(s) => REPO_RE.test(s)} />
+      <Card id="repos" title="Repositories" hint={repositoriesHint(!!sharedRepos && sharedRepos.backend !== "none")}>
+        <RepositoriesSettings />
       </Card>
 
       <Card id="groups" title="Repo Groups" hint="Named subsets of your repositories for the Repo Groups scope.">
@@ -136,7 +135,7 @@ export function SettingsView() {
         </div>
         <div className="mt-3 space-y-3">
           {config.repoGroups.map((g) => {
-            const pool = config.demoMode ? ["gridworks/api", "gridworks/web", "gridworks/infra"] : config.repos;
+            const pool = config.demoMode ? ["gridworks/api", "gridworks/web", "gridworks/infra"] : repos;
             return (
               <div key={g.id} className="rounded-md border border-line p-3">
                 <div className="mb-2 flex items-center gap-2">

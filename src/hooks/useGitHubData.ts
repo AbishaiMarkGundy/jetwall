@@ -42,10 +42,10 @@ export function useMe() {
   });
 }
 
-/** Scoped repos: demo repos in Demo Mode, otherwise the user's configured list. */
+/** Scoped repos: demo repos in Demo Mode, otherwise the shared list (as this user sees it) plus this browser's. */
 export function useScopedRepos(): string[] {
-  const { config } = useWorkspaceConfig();
-  return config.demoMode ? DEMO_REPOS : config.repos;
+  const { config, repos } = useWorkspaceConfig();
+  return config.demoMode ? DEMO_REPOS : repos;
 }
 
 // --- Rate-limit-aware polling -------------------------------------------------
@@ -144,12 +144,12 @@ function useRefresh(kind: string, refetch: () => Promise<unknown>) {
 }
 
 export function usePulls() {
-  const { config, hydrated } = useWorkspaceConfig();
+  const { config, hydrated, reposReady } = useWorkspaceConfig();
   const repos = useScopedRepos();
   const query = useQuery<PullsPayload>({
     queryKey: ["pulls", config.demoMode, repos],
     queryFn: () => (config.demoMode ? demoPulls(repos) : postTracked<PullsPayload>("/api/github/pulls", { repos }, "pulls")),
-    enabled: hydrated,
+    enabled: hydrated && reposReady,
     staleTime: 30_000,
     ...polite(60_000, "pulls"),
     retry: (n, err) => !(err instanceof ApiError && err.status === 401) && n < 2,
@@ -160,12 +160,12 @@ export function usePulls() {
 }
 
 export function useQueues() {
-  const { config, hydrated } = useWorkspaceConfig();
+  const { config, hydrated, reposReady } = useWorkspaceConfig();
   const repos = useScopedRepos();
   const query = useQuery<QueuesPayload>({
     queryKey: ["queues", config.demoMode, repos],
     queryFn: () => (config.demoMode ? demoQueues(repos) : postTracked<QueuesPayload>("/api/github/queues", { repos }, "queues")),
-    enabled: hydrated && repos.length > 0,
+    enabled: hydrated && reposReady && repos.length > 0,
     staleTime: 15_000,
     ...polite(30_000, "queues"),
     retry: (n, err) => !(err instanceof ApiError && err.status === 401) && n < 2,
@@ -182,7 +182,7 @@ export function useTeamMembersImport() {
 
 /** Merged-PR history for "past N days" or an exact { from, to } window (ms). */
 export function useHistory(range: number | { from: number; to: number } | null) {
-  const { config, hydrated } = useWorkspaceConfig();
+  const { config, hydrated, reposReady } = useWorkspaceConfig();
   const repos = useScopedRepos();
   // Round to the minute so live ranges don't refetch on every render.
   const key = range === null ? null : typeof range === "number" ? range : [Math.floor(range.from / 60_000), Math.floor(range.to / 60_000)];
@@ -192,7 +192,7 @@ export function useHistory(range: number | { from: number; to: number } | null) 
       config.demoMode
         ? demoHistory(range!, repos)
         : postTracked<HistoryPayload>("/api/github/history", typeof range === "number" ? { repos, days: range } : { repos, from: range!.from, to: range!.to }, "history"),
-    enabled: hydrated && repos.length > 0 && range !== null,
+    enabled: hydrated && reposReady && repos.length > 0 && range !== null,
     staleTime: 60_000,
     retry: (n, err) => !(err instanceof ApiError && err.status === 401) && n < 1,
   });

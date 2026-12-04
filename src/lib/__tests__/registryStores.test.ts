@@ -105,3 +105,38 @@ describe("incoming teams from the browser", () => {
     expect(parseIncomingTeam({ id: "p", name: "P", slackWebhookUrl: "javascript:alert(1)" })?.slackWebhookUrl).toBe("");
   });
 });
+
+describe("shared repo list", () => {
+  const dirs: string[] = [];
+  afterEach(async () => {
+    delete process.env.JETWALL_ADMINS;
+    await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })));
+  });
+
+  it("anyone can add (de-duplicated, case-insensitively); only admins can remove; teams are untouched", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "jetwall-repos-"));
+    dirs.push(dir);
+    process.env.JETWALL_ADMINS = "admin";
+    const backend = docBackend(fileStorage(dir));
+    await backend.apply(admin, { kind: "create", teamId: "t1", team: team("t1", ["a"]), note: "" });
+    const alice = { login: "alice", token: null };
+    expect(await backend.addRepos(alice, ["acme/api", "acme/web"])).toEqual(["acme/api", "acme/web"]);
+    expect(await backend.addRepos({ login: "bob", token: null }, ["ACME/api", "acme/infra", "not a repo"])).toEqual(["acme/api", "acme/web", "acme/infra"]);
+    await expect(backend.removeRepos(alice, ["acme/web"])).rejects.toThrow(/Only admins/);
+    expect(await backend.removeRepos(admin, ["ACME/WEB"])).toEqual(["acme/api", "acme/infra"]);
+    const read = await backend.read(null);
+    expect(read.repos).toEqual(["acme/api", "acme/infra"]);
+    expect(read.teams.map((t) => t.id)).toEqual(["t1"]);
+    const onDisk = JSON.parse(await readFile(path.join(dir, "teams.json"), "utf8"));
+    expect(onDisk.repos).toEqual(["acme/api", "acme/infra"]);
+  });
+
+  it("reads documents written before shared repos existed", async () => {
+    const kube = fakeKube();
+    const backend = docBackend(kubernetesStorage({ namespace: "jw", name: "jetwall-teams", request: kube.request }));
+    await backend.apply(admin, { kind: "create", teamId: "t1", team: team("t1"), note: "" });
+    expect((await backend.read(null)).repos).toEqual([]);
+    expect(await backend.addRepos({ login: "carol", token: null }, ["acme/api"])).toEqual(["acme/api"]);
+    expect((await backend.read(null)).teams).toHaveLength(1);
+  });
+});

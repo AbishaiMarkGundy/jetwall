@@ -162,6 +162,13 @@ Each organization runs **its own** jetwall, and its teams (members, sprint caden
 
 Back up or move teams: `kubectl -n jetwall get secret jetwall-teams -o yaml > teams-backup.yaml`. `kubectl delete -k <overlay>` removes the Secret too.
 
+### Shared repositories
+The same store holds the instance's **shared repo list**. Repos anyone adds in **Settings → Repositories** (paste a list, one per line, no limit) are there for **every user, now and later**: someone who joins after 1,000 repos were onboarded sees them all without adding anything. Any signed-in user can add; only `JETWALL_ADMINS` (or everyone if empty) can remove. Anyone can hide a repo just for themselves with the repo picker.
+
+- **Private repos stay private.** Each person only sees the shared repos their own GitHub access can see. Before serving a repo, the server checks it with their token (one cheap query per 100 repos, remembered for 30 minutes). A new repo is added only if the person adding it can see it.
+- **Fetched once, for everyone.** PR data is cached per repo on the server, not per user, so 20 people watching the same 500 repos cost about as much GitHub API budget as one. Refreshes are incremental (one search per batch of repos, then details for only the PRs that changed), and a cold start is spread over a few minutes to stay under GitHub's per-minute limits.
+- With `JETWALL_TEAM_STORE=none`, repos are saved in each browser, as before.
+
 A ConfigMap (`JETWALL_CONFIG`) remains the place for **read-only defaults** (repos, sections, SLAs). Slack webhook URLs are never sent to browsers. The scheduled jobs and **Post digest now** read teams from the same store.
 
 ### Many users on one instance
@@ -169,9 +176,9 @@ When OAuth is configured, jetwall is multi-user out of the box:
 
 1. **Automatic sign-in.** Any page visit without a session goes straight to GitHub's *Authorize jetwall* screen. There is no login form. Each person clicks **Authorize** once. After that, GitHub signs them in silently on every visit.
 2. **Their token, their view.** Every request runs with the signed-in person's own GitHub token, so they see exactly the repos and PRs *they* can access. "You", "Needs your review", and the board's *Only my PRs* filter are computed for them.
-3. **Nothing personal on the server.** Sessions are stateless encrypted cookies, so any replica can serve anyone. The only shared data is the team list (above); one person signing in, signing out, or changing their own settings never affects anyone else.
+3. **Nothing personal on the server.** Sessions are stateless encrypted cookies, so any replica can serve anyone. The only shared data is the team and repo lists (above) and an in-memory cache of repo PR data, served to a person only for repos their own token can see; one person signing in, signing out, or changing their own settings never affects anyone else.
 4. **Private caching.** API responses are sent with `Cache-Control: private, no-store` and `Vary: Cookie`, so an ingress or CDN can't serve one user's data to another.
-5. **Personal workspaces.** Each person's repos, sections, and remembered views are saved in their own browser, keyed by their GitHub login (teams are shared, see above). A newcomer starts from the server's `JETWALL_CONFIG` if one is set. Otherwise they start from the repos they're actually involved in: open PRs they authored or were asked to review, and recent contributions.
+5. **Personal workspaces.** Each person's sections, hidden repos and remembered views are saved in their own browser, keyed by their GitHub login. Teams and the repo list are shared (see above), filtered to what each person's GitHub access can see. A newcomer starts from the server's `JETWALL_CONFIG` if one is set. Otherwise they start from the repos they're actually involved in: open PRs they authored or were asked to review, and recent contributions.
 
 > **Why not the `gh` CLI token?** A website can't read the token that `gh auth login` stored on someone's laptop. The OAuth *Authorize* click is the browser equivalent: same GitHub identity, same permissions, approved by the user.
 >

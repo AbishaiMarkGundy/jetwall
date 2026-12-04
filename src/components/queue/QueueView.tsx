@@ -54,7 +54,7 @@ function blockerNudge(repo: string, e: QueueEntry): Nudge {
 }
 
 export function QueueView() {
-  const { config } = useWorkspaceConfig();
+  const { config, repos } = useWorkspaceConfig();
   const queues = useQueues();
   const pulls = usePulls();
   const action = useQueueAction();
@@ -133,7 +133,7 @@ export function QueueView() {
               />
             ),
           )}
-          {queues.data && queues.data.queues.length === 0 && (config.demoMode || config.repos.length > 0) && (
+          {queues.data && queues.data.queues.length === 0 && (config.demoMode || repos.length > 0) && (
             <EmptyState title="No repositories in scope" />
           )}
         </div>

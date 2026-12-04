@@ -17,6 +17,7 @@ import {
   buildPullsQuery,
   buildQueuesQuery,
   buildTeamsQuery,
+  buildAccessQuery,
   CHANGED_PULLS_QUERY,
   PULL_DETAILS_QUERY,
   DEQUEUE_MUTATION,
@@ -414,6 +415,46 @@ export async function fetchMergedHistory(
   );
   merged.sort((a, b) => a.mergedAt.localeCompare(b.mergedAt));
   return { merged: merged.filter((m) => { const t = Date.parse(m.mergedAt); return t >= from && t <= to; }), errors: [...errors, ...failed, ...(rateLimited ? ["GitHub rate limit hit; history is incomplete. Try again in a few minutes."] : [])], rateLimit, rateLimited: !!rateLimited };
+}
+
+/** Repos per access-check query (each costs one node). */
+const ACCESS_BATCH = 100;
+
+/**
+ * Which repos this token can see. `canonical` maps each checked repo to GitHub's
+ * canonical `owner/name`, or null when the token can't see it (NOT_FOUND, or an
+ * org's SAML enforcement). Repos whose check failed for other reasons are left out.
+ */
+export async function fetchRepoAccess(client: GitHubClient, repos: readonly RepoSlug[]) {
+  let rateLimit: RateLimit | null = null;
+  const batches = chunks(repos, ACCESS_BATCH);
+  const { values, rateLimited } = await pooled(
+    batches,
+    async (batch) => {
+      let data: any;
+      let errs: { path?: unknown[]; type?: string }[] = [];
+      try {
+        data = await client(buildAccessQuery(batch.length), repoVars(batch));
+      } catch (err) {
+        const limited = asRateLimited(err);
+        if (limited) throw limited;
+        if (!(err instanceof GraphqlResponseError)) throw err;
+        data = err.data ?? {};
+        errs = (err.errors ?? []) as typeof errs;
+      }
+      rateLimit = mergeRateLimit(rateLimit, readRateLimit(data));
+      return batch.map((_, i): RepoSlug | null | undefined => {
+        const name = data?.[`r${i}`]?.nameWithOwner;
+        if (typeof name === "string") return name as RepoSlug;
+        const e = errs.find((x) => x.path?.[0] === `r${i}`);
+        return e && (e.type === "NOT_FOUND" || e.type === "FORBIDDEN") ? null : undefined;
+      });
+    },
+    (batch) => `access to ${batch.length} repos`,
+  );
+  const canonical = new Map<RepoSlug, RepoSlug | null>();
+  batches.forEach((batch, j) => batch.forEach((repo, i) => values[j]?.[i] !== undefined && canonical.set(repo, values[j]![i]!)));
+  return { canonical, rateLimited, rateLimit: rateLimit as RateLimit | null };
 }
 
 export type QueueAction = "enqueue" | "dequeue" | "merge" | "ready_for_review" | "convert_to_draft";
