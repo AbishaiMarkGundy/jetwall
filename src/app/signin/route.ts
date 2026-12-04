@@ -1,5 +1,6 @@
 import { signIn } from "@/auth";
 import { authConfigured, oauthConfigured } from "@/lib/server/session";
+import { withBase } from "@/lib/basePath";
 
 /** Only same-origin relative paths, so this can't be used as an open redirect. */
 function safePath(p: string | null) {
@@ -15,7 +16,9 @@ const redirect = (location: string) => new Response(null, { status: 307, headers
  */
 export async function GET(req: Request) {
   const to = safePath(new URL(req.url).searchParams.get("callbackUrl"));
-  if (!authConfigured) return redirect(to);
-  if (!oauthConfigured) return redirect(`/connect?callbackUrl=${encodeURIComponent(to)}`);
-  return signIn("github", { redirectTo: to });
+  // Redirect targets carry the basePath; callbackUrl itself stays un-prefixed
+  // (ConnectView adds the prefix when it navigates).
+  if (!authConfigured) return redirect(withBase(to));
+  if (!oauthConfigured) return redirect(withBase(`/connect?callbackUrl=${encodeURIComponent(to)}`));
+  return signIn("github", { redirectTo: withBase(to) });
 }

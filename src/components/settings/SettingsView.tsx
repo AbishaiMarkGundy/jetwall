@@ -13,6 +13,7 @@ import { DEFAULT_SLA, type MergeMethod, type SlaRules } from "@/lib/config";
 import { applyTeamPreferences, dueNudges, NUDGE_LABEL } from "@/lib/nudges";
 import { Button, Pill } from "../ui/primitives";
 import { useToast } from "../ui/Toast";
+import { withBase } from "@/lib/basePath";
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
@@ -71,7 +72,7 @@ export function SettingsView() {
         const due = applyTeamPreferences(dueNudges(pulls, config.sla, { windowMinutes }), teams);
         setPreview({ rows: due.map((n) => ({ kind: n.kind, pr: `${n.repo}#${n.number}`, recipients: n.recipients, teams: n.teams, reason: n.reason })), scanned: pulls.length, window: windowMinutes });
       } else {
-        const res = await fetch(`/api/cron/nudges?dryRun=1&windowMinutes=${windowMinutes}`, {
+        const res = await fetch(withBase(`/api/cron/nudges?dryRun=1&windowMinutes=${windowMinutes}`), {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ config }),

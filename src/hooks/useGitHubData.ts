@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DEMO_REPOS, demoAction, demoHistory, demoPulls, demoQueues } from "@/lib/demo";
 import type { HistoryPayload, PullsPayload, QueuesPayload } from "@/lib/types";
 import { useWorkspaceConfig } from "./useWorkspaceConfig";
+import { withBase } from "@/lib/basePath";
 
 export class ApiError extends Error {
   constructor(
@@ -15,7 +16,7 @@ export class ApiError extends Error {
 }
 
 async function post<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const res = await fetch(withBase(url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const json = await res.json().catch(() => ({}));
   if (!res.ok && res.status !== 207) throw new ApiError(json.error ?? `Request failed (${res.status})`, res.status);
   return json as T;
@@ -34,7 +35,7 @@ export interface Me {
 export function useMe() {
   return useQuery<Me>({
     queryKey: ["me"],
-    queryFn: async () => (await fetch("/api/me")).json(),
+    queryFn: async () => (await fetch(withBase("/api/me"))).json(),
     staleTime: 5 * 60_000,
   });
 }

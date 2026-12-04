@@ -179,6 +179,13 @@ Choose a mode under **Settings → Slack delivery**. The default is **Server env
 
 See [`.env.example`](.env.example) for every variable.
 
+### Serving under a sub-path
+If jetwall gets a path on a shared domain (`https://<host>/jetwall`) instead of a whole domain, build it for that path. Without `NEXT_PUBLIC_BASE_PATH` nothing changes.
+
+- **Build with the path.** Set `NEXT_PUBLIC_BASE_PATH=/jetwall` when building, since it's baked into the bundle. With Docker, use `docker build --build-arg NEXT_PUBLIC_BASE_PATH=/jetwall -t jetwall .`.
+- **Point Auth.js at the public URL.** Set `AUTH_URL=https://<host>/jetwall/api/auth`, so every sign-in URL and callback uses the public host and path.
+- **Health checks move too.** They live at `/jetwall/api/healthz`, so update your liveness and readiness probes. The image's own `HEALTHCHECK` follows the build arg.
+
 ## Kubernetes
 
 The `deploy/k8s` directory contains Kustomize manifests (Kustomize is built into `kubectl`, so no Helm is needed):

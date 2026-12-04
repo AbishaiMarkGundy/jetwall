@@ -18,6 +18,7 @@ import { useOpenNudge } from "../NudgeCenter";
 import { PerspectivePicker, RepoPicker } from "../ui/Pickers";
 import { Avatar, Button, CiIcon, EmptyState, Pill, Tip } from "../ui/primitives";
 import { useToast } from "../ui/Toast";
+import { withBase } from "@/lib/basePath";
 
 const DAY = 86_400_000;
 // Validated (dark surface #0F172A): amber/cyan pair passes CVD + normal-vision floors.
@@ -233,7 +234,7 @@ export function BoardView() {
       <div className="mx-auto max-w-3xl">
         <EmptyState icon={<Users className="size-6" />} title="Create a team to get a sprint board">
           Teams have members, a sprint cadence, WIP limits and a Slack channel. Set them up in{" "}
-          <a href="/settings#teams" className="text-wall hover:underline">Settings → Teams</a>, or switch on Demo Mode.
+          <a href={withBase("/settings#teams")} className="text-wall hover:underline">Settings → Teams</a>, or switch on Demo Mode.
         </EmptyState>
       </div>
     );

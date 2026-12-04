@@ -16,6 +16,7 @@ import { BlockPreview } from "../NudgeCenter";
 import { Button, Pill } from "../ui/primitives";
 import { useToast } from "../ui/Toast";
 import { ListEditor } from "../ui/ListEditor";
+import { withBase } from "@/lib/basePath";
 
 const input = "h-8 rounded-md border border-line bg-canvas/60 px-2.5 text-xs text-ink placeholder:text-mute focus:border-wall/60 focus:outline-none";
 const label = "mb-1.5 block text-[11px] font-semibold tracking-wider text-mute uppercase";
@@ -57,7 +58,7 @@ export function TeamsSettings() {
   const submit = async (kind: ProposalKind, team: Team, apply: boolean) => {
     setBusy(team.id);
     try {
-      const res = await fetch("/api/teams/proposals", {
+      const res = await fetch(withBase("/api/teams/proposals"), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ kind, team, note, apply }),
@@ -113,7 +114,7 @@ export function TeamsSettings() {
       return;
     }
     const d = buildTeamDigest(team, pulls.data.pulls, history.data.merged, config.sla);
-    setDigest({ team, msg: buildDigestMessage(d, mention, window.location.origin) });
+    setDigest({ team, msg: buildDigestMessage(d, mention, window.location.origin + withBase("")) });
   };
 
   const sendDigest = async (team: Team) => {
@@ -123,7 +124,7 @@ export function TeamsSettings() {
     }
     setSending(true);
     try {
-      const res = await fetch("/api/slack/digest", {
+      const res = await fetch(withBase("/api/slack/digest"), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ config, teamId: team.id }),
@@ -387,7 +388,7 @@ function Proposals({ registry, teams, onDone }: { registry: TeamRegistryPayload;
   const decide = async (id: string, decision: "approve" | "reject") => {
     setBusy(id);
     try {
-      const res = await fetch(`/api/teams/proposals/${encodeURIComponent(id)}`, {
+      const res = await fetch(withBase(`/api/teams/proposals/${encodeURIComponent(id)}`), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ decision }),
