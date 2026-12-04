@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import { authConfigured } from "@/auth";
+import { authConfigured, oauthConfigured } from "@/auth";
 import { resolveGitHubToken } from "@/lib/server/token";
 
 export async function GET(req: Request) {
@@ -7,6 +7,7 @@ export async function GET(req: Request) {
   const { source, login } = await resolveGitHubToken(req);
   return Response.json({
     authConfigured,
+    oauthConfigured,
     signedIn: source === "session",
     login,
     tokenSource: source,

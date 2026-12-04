@@ -2,8 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { allowAnonymous, authConfigured, hasGitHubSession } from "@/lib/server/session";
 
 /**
- * Hosted (multi-user) mode: when GitHub OAuth is configured, every page visit
- * without a personal GitHub session goes straight to GitHub sign-in. Each user
+ * Hosted (multi-user) mode: when per-user sign-in is configured (GitHub OAuth
+ * or "Connect with gh"), every page visit without a personal GitHub session
+ * goes to sign-in. Each user
  * then works with their own token, held in their own encrypted cookie; nothing
  * is shared between users on the server. API routes enforce the same rule and
  * answer 401 instead of redirecting.
@@ -17,6 +18,6 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // Pages only: skip API routes, the sign-in hop, Next internals and static files.
-  matcher: ["/((?!api|signin|signed-out|_next|favicon\\.ico|.*\\.[\\w]+$).*)"],
+  // Pages only: skip API routes, the sign-in pages, Next internals and static files.
+  matcher: ["/((?!api|signin|signed-out|connect|_next|favicon\\.ico|.*\\.[\\w]+$).*)"],
 };
