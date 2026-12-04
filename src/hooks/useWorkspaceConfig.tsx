@@ -181,8 +181,8 @@ export function WorkspaceConfigProvider({ children }: { children: ReactNode }) {
       return r.ok ? r.json() : null;
     },
     // Loaded in Demo Mode too: Settings → Repositories edits the real (shared) list
-    // even while the rest of the app shows demo data.
-    enabled: hydrated,
+    // even while the rest of the app shows demo data. Never in a demo-only deployment.
+    enabled: hydrated && !DEMO_ONLY,
     staleTime: 60_000,
   });
   const sharedRepos = sharedReposQuery.data ?? null;
