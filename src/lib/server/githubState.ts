@@ -184,7 +184,9 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
         s.repos.set(repo, {
           snap: got ?? prev?.snap ?? null,
           fetchedAt: t,
-          fullAt: got ? t : (prev?.fullAt ?? 0),
+          // A failed periodic re-fetch of a repo we already have still counts: until the
+          // next one, incremental refreshes keep it current instead of retrying in full.
+          fullAt: got || prev?.snap ? t : 0,
           errors: res.errorsByRepo[i] ?? [],
           usedAt: t,
         });

@@ -117,6 +117,7 @@ function fakeGitHub(opts: { remaining?: number; queueRepos?: string[] } = {}) {
   // Per repo, the PRs GitHub "has": changed by tests to simulate activity.
   const prs = new Map<string, ReturnType<typeof rawPr>[]>();
   const changed: ReturnType<typeof rawPr>[] = [];
+  const failPulls = new Set<string>();
   const rateLimit = () => ({ remaining: opts.remaining ?? 4000, limit: 5000, resetAt: "2026-12-04T13:00:00Z" });
   const client = (async (query: string, vars: Record<string, unknown> = {}) => {
     if ("q" in vars) {
@@ -146,9 +147,10 @@ function fakeGitHub(opts: { remaining?: number; queueRepos?: string[] } = {}) {
       };
     }
     calls.pulls.push(batch[0]);
+    if (failPulls.has(batch[0])) throw Object.assign(new Error("HTTP 502"), { status: 502 });
     return { r0: { pullRequests: { nodes: prs.get(batch[0]) ?? [] }, merged: { nodes: [] } }, rateLimit: rateLimit() };
   }) as unknown as GitHubClient;
-  return { client, calls, prs, changed };
+  return { client, calls, prs, changed, failPulls };
 }
 
 function harness(opts: Parameters<typeof fakeGitHub>[0] = {}) {
@@ -196,6 +198,24 @@ describe("server GitHub state", () => {
     expect(h.calls.details).toEqual([["p1", "p4", "p3"]]);
     expect(next.pulls.map((p) => p.id).sort()).toEqual(["p1", "p3", "p4"]);
     expect(next.pulls.find((p) => p.id === "p1")?.title).toBe("PR p1 (edited)");
+  });
+
+  it("after a failed periodic full re-fetch, goes back to incremental instead of retrying in full", async () => {
+    const h = harness();
+    const all = repos(2);
+    await h.state.getPulls("tok", all);
+    // GitHub now times out on repo 0. Keep polling (an idle half hour would evict the
+    // snapshots) past its periodic full re-fetch (due 30-45 min after the last one).
+    h.failPulls.add(all[0]);
+    const errors: string[][] = [];
+    for (let i = 0; i < 5; i++) {
+      h.advance(14 * 60_000);
+      errors.push((await h.state.getPulls("tok", all)).errors);
+    }
+    // One failed full attempt, reported once; every other refresh stayed incremental.
+    expect(h.calls.pulls.filter((r) => r === all[0])).toHaveLength(2);
+    expect(errors.flat()).toEqual([expect.stringContaining(`${all[0]} in time (HTTP 502)`)]);
+    expect(h.calls.search.length).toBeGreaterThanOrEqual(3);
   });
 
   it("a forced refresh skips the TTL", async () => {
