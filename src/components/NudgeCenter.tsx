@@ -6,12 +6,27 @@ import { createContext, Fragment, useCallback, useContext, useMemo, useState, ty
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
 import { cx, hoursLabel } from "@/lib/format";
-import { NUDGE_LABEL, nudgeKey, type Nudge } from "@/lib/nudges";
+import { NUDGE_LABEL, nudgeKey, teamWants, type Nudge } from "@/lib/nudges";
+import { teamOf, type SlackSettings, type Team } from "@/lib/config";
 import { buildNudgeMessage } from "@/lib/slack/blocks";
 import { Avatar, Button, Kbd, Pill } from "./ui/primitives";
 import { useToast } from "./ui/Toast";
 import { withBase } from "@/lib/basePath";
 import { DEMO_ONLY } from "@/lib/demoOnly";
+
+/**
+ * Where the server will send a nudge, as far as the browser can tell: the author's
+ * team's channel when the shared team has a webhook (the browser only sees that one
+ * is set, never the URL), else the user's Slack settings.
+ */
+function destinationLabel(nudge: Nudge, teams: Team[], slack: SlackSettings, demo: boolean): string {
+  if (demo) return "Demo mode: nothing will be sent";
+  const team = teamOf(teams, nudge.author);
+  if (team && !teamWants(team, nudge.kind)) return `${team.name} has this nudge turned off`;
+  if (team?.slackWebhookUrl) return `Posts to ${team.name}'s Slack channel`;
+  if (slack.mode === "server") return team?.slackChannel ? `Server Slack bot: DMs, else ${team.slackChannel}` : "Using the server's Slack credentials";
+  return slack.mode === "bot" ? (team?.slackChannel ? `Slack bot DM, else ${team.slackChannel}` : "Slack bot DM") : "Slack incoming webhook";
+}
 
 const NudgeCtx = createContext<(n: Nudge | null) => void>(() => {});
 export const useOpenNudge = () => useContext(NudgeCtx);
@@ -78,7 +93,7 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
   const [nudge, setNudge] = useState<Nudge | null>(null);
   const [sending, setSending] = useState(false);
   const [openedAt, setOpenedAt] = useState(0);
-  const { config, nudgeLog, recordNudge } = useWorkspaceConfig();
+  const { config, teams, nudgeLog, recordNudge } = useWorkspaceConfig();
   const toast = useToast();
 
   const mentions = useCallback(
@@ -124,12 +139,17 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
       if (!res.ok && res.status !== 207) throw new Error(json.error ?? `Failed (${res.status})`);
       if (config.demoMode) {
         toast({ tone: "info", title: "Demo mode: preview only", body: "Turn off Demo Mode and configure Slack in Settings to send for real." });
+      } else if (json.skipped) {
+        toast({ tone: "info", title: "Not sent", body: json.reason ?? "The author's team has this nudge turned off." });
+        setNudge(null);
+        return;
       } else {
         const failed = (json.deliveries ?? []).filter((d: { ok: boolean }) => !d.ok);
         if (failed.length) {
           toast({ tone: "warn", title: "Some nudges didn't land", body: failed.map((d: { recipient: string; error?: string }) => `${d.recipient}: ${d.error}`).join("\n") });
         } else {
-          toast({ tone: "ok", title: `Nudged ${nudge.recipients.concat(nudge.teams).join(", ")}`, body: NUDGE_LABEL[nudge.kind] });
+          const where = json.route?.kind === "team-webhook" ? ` in ${json.route.team}'s channel` : "";
+          toast({ tone: "ok", title: `Nudged ${nudge.recipients.concat(nudge.teams).join(", ")}${where}`, body: NUDGE_LABEL[nudge.kind] });
         }
       }
       recordNudge(key);
@@ -140,6 +160,7 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
       setSending(false);
     }
   }, [nudge, sending, config, toast, recordNudge, key]);
+  const destination = nudge ? destinationLabel(nudge, teams, config.slack, config.demoMode) : "";
 
   useHotkeys({ "mod+enter": () => void send() }, !!nudge);
 
@@ -194,7 +215,7 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
                 </div>
                 <div className="flex items-center gap-2 border-t border-line px-4 py-3">
                   <span className="text-[11px] text-mute">
-                    {config.demoMode ? "Demo mode: nothing will be sent" : config.slack.mode === "server" ? "Using the server's Slack credentials" : config.slack.mode === "bot" ? "Slack bot DM" : "Slack incoming webhook"}
+                    {destination}
                   </span>
                   <Button
                     className="ml-auto"

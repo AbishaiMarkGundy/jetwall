@@ -1,8 +1,8 @@
 import "server-only";
 import { WebClient } from "@slack/web-api";
-import type { SlackMember, SlackSettings } from "../config";
-import type { Nudge } from "../nudges";
-import { buildNudgeMessage, type SlackMessage } from "./blocks";
+import { teamOf, type SlackMember, type SlackSettings, type Team } from "../config";
+import { teamWants, type Nudge } from "../nudges";
+import { buildNudgeMessage, buildNudgeText, type SlackMessage } from "./blocks";
 
 export interface SlackTarget {
   botToken: string | null;
@@ -15,6 +15,39 @@ const WEBHOOK_RE = /^https:\/\/hooks\.slack\.com\/(services|workflows|triggers)\
 
 export function isValidWebhook(url: string | null | undefined): url is string {
   return !!url && WEBHOOK_RE.test(url);
+}
+
+/** Workflow Builder webhooks take a flat `text` variable, not Block Kit. */
+export function isWorkflowWebhook(url: string): boolean {
+  return /^https:\/\/hooks\.slack\.com\/(workflows|triggers)\//.test(url);
+}
+
+/**
+ * Where a manual nudge goes, like digests and queue-blocker mirrors: the PR author's
+ * team first (its webhook, or its channel when there's a bot token), else `base`
+ * (the server's or the user's own Slack settings). `skipped`: the team turned this
+ * kind of nudge off. Holds webhook URLs: never send it to a browser (see describeRoute).
+ */
+export type NudgeRoute =
+  | { kind: "team-webhook" | "team-channel"; team: Team; target: SlackTarget }
+  | { kind: "default"; team: Team | null; target: SlackTarget }
+  | { kind: "skipped"; team: Team };
+
+export function routeNudge(nudge: Pick<Nudge, "author" | "kind">, teams: Team[] | null, base: SlackTarget): NudgeRoute {
+  const team = teams ? (teamOf(teams, nudge.author) ?? null) : null;
+  if (team && !teamWants(team, nudge.kind)) return { kind: "skipped", team };
+  if (team && isValidWebhook(team.slackWebhookUrl)) {
+    return { kind: "team-webhook", team, target: { botToken: null, webhookUrl: team.slackWebhookUrl, fallbackChannel: null } };
+  }
+  if (team?.slackChannel && base.botToken) {
+    return { kind: "team-channel", team, target: { botToken: base.botToken, webhookUrl: null, fallbackChannel: team.slackChannel } };
+  }
+  return { kind: "default", team, target: base };
+}
+
+/** What the browser may know about a route: the kind and team name, never a URL or token. */
+export function describeRoute(r: NudgeRoute): { kind: NudgeRoute["kind"]; team: string | null; channel: string | null } {
+  return { kind: r.kind, team: r.team?.name ?? null, channel: r.kind === "team-channel" ? r.team.slackChannel : null };
 }
 
 /** Server env wins in "server" mode; otherwise the user's own (localStorage) settings. */
@@ -139,10 +172,12 @@ export async function deliverNudge(
   }
 
   if (isValidWebhook(target.webhookUrl)) {
+    // One post to the channel, mentioning everyone. Workflow Builder gets the full message as text.
+    const body = isWorkflowWebhook(target.webhookUrl) ? { text: buildNudgeText(nudge, allMentions, opts) } : preview;
     const res = await fetch(target.webhookUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(preview),
+      body: JSON.stringify(body),
     });
     const ok = res.ok;
     const error = ok ? undefined : `Webhook responded ${res.status}: ${(await res.text()).slice(0, 200)}`;

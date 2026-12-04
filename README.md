@@ -90,7 +90,7 @@ Median time to first review, median time to merge, merge queue wait, throughput,
 
 ### Slack
 - **Nudges.** Four types: Stale PR, Unaddressed Comments, Reviewer Follow-Up, and Merge Queue Blocker/Eviction.
-  - **Sending:** press `n` on any row to see a preview first. Delivery is a DM through a bot (users are resolved via `users.lookupByEmail`) or a post through a webhook.
+  - **Sending:** press `n` on any row to see a preview first. Delivery is a DM through a bot (users are resolved via `users.lookupByEmail`) or a post through a webhook. A nudge goes to the PR author's team first, like digests: one post to the team's webhook (mentioning every recipient), or bot DMs with the team's channel as the fallback; otherwise to your Slack delivery settings. A team's notification toggles apply, and Workflow Builder webhooks get the whole message as text.
   - **Cooldowns:** manual nudges have a per-PR cooldown.
 - **Daily team digest.** A post to each team's channel covering sprint progress, needs-review (with @mentions and stale markers), blockers, ready-to-merge, and WIP-limit breaches. Preview it or post it from **Settings → Teams**.
 - **Per-team preferences.** Each team can switch off individual nudge types, and can mirror queue blockers into its team channel.
@@ -185,7 +185,7 @@ When OAuth is configured, jetwall is multi-user out of the box:
 > **Organizations with OAuth App restrictions:** an org owner must approve the jetwall OAuth App once (*Org settings → Third-party access*). Until then, members see only that org's public repos.
 
 ### Slack
-Choose a mode under **Settings → Slack delivery**. The default is **Server env**, which uses `SLACK_BOT_TOKEN` (scopes `chat:write`, `users:read.email`) or `SLACK_WEBHOOK_URL`. Alternatively, use your own bot token or webhook. Teams can set their own channel or webhook for digests. In production, sending with the server's credentials requires a signed-in session.
+Choose a mode under **Settings → Slack delivery**. The default is **Server env**, which uses `SLACK_BOT_TOKEN` (scopes `chat:write`, `users:read.email`) or `SLACK_WEBHOOK_URL`. Alternatively, use your own bot token or webhook. Teams can set their own channel or webhook for digests, queue-blocker mirrors and manual nudges. In production, sending with the server's credentials or a team's webhook requires a signed-in session.
 
 See [`.env.example`](.env.example) for every variable.
 
