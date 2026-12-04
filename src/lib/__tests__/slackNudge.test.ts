@@ -119,21 +119,16 @@ describe("manual nudges route to the author's team", () => {
     }
   });
 
-  it("Workflow Builder webhooks get one plain-text post per recipient, with their ID in `user`", async () => {
+  it("Workflow Builder webhooks get one plain-text post tagging every mapped recipient (user1…)", async () => {
     registry = [team("Team A", ["alice"], { slackWebhookUrl: WORKFLOW_HOOK })];
     const { json } = await send(nudge("alice", { kind: "UNADDRESSED_COMMENTS", threads: [{ url: "https://github.com/org/app/pull/42#c1", path: "src/a.ts", excerpt: "rename this", author: "rev-one" }] }));
-    expect(posts).toHaveLength(2);
-    // rev-one has no Slack ID: "@rev-one" in the text, no `user`. rev-two (browser map): `user`.
-    expect(Object.keys(posts[0].body)).toEqual(["text"]);
-    expect(String(posts[0].body.text)).toMatch(/^@rev-one 💬 Unaddressed comments · org\/app#42\n/);
-    expect(posts[1].body).toEqual({ text: expect.stringMatching(/^💬 Unaddressed comments/), user: "U222" });
-    const text = String(posts[1].body.text);
+    expect(posts).toHaveLength(1);
+    // rev-one has no Slack ID: "@rev-one" in the text. rev-two (browser map): user1.
+    expect(posts[0].body).toEqual({ text: expect.stringMatching(/^@rev-one 💬 Unaddressed comments · org\/app#42\n/), user1: "U222" });
+    const text = String(posts[0].body.text);
     expect(text).toContain("rename this");
     expect(text).toContain("PR: https://github.com/org/app/pull/42");
     expect(text).not.toMatch(/[*_`]|<[^>]*\|/);
-    expect(json.deliveries.map((d: { recipient: string; mentioned: boolean }) => [d.recipient, d.mentioned])).toEqual([
-      ["rev-one", false],
-      ["rev-two", true],
-    ]);
+    expect(json.deliveries).toEqual([{ recipient: "webhook", via: "webhook", ok: true, mentioned: ["rev-two"], unmapped: ["rev-one"] }]);
   });
 });

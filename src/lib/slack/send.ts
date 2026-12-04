@@ -78,8 +78,13 @@ export interface Delivery {
   via: "dm" | "channel" | "webhook" | "none";
   ok: boolean;
   slackUserId?: string;
-  /** Whether Slack will actually tag the person (a member ID was used), or just show "@login". */
-  mentioned?: boolean;
+  /**
+   * Bot DMs / per-person entries: whether Slack tags the person (a member ID was used).
+   * A workflow post (one entry for the whole post): the logins it tags.
+   */
+  mentioned?: boolean | string[];
+  /** A workflow post: recipients with no Slack ID (shown as "@login" text, not tagged). */
+  unmapped?: string[];
   error?: string;
 }
 
@@ -120,7 +125,61 @@ async function postJson(url: string, body: unknown): Promise<{ ok: boolean; stat
   }
 }
 
-const noIdError = (login: string) => `no Slack ID for ${login}; add it in Settings → Teams`;
+/** Slack user ID variables a workflow ("slots" mode) has: user1…user5. */
+export const WORKFLOW_SLOTS = 5;
+
+/**
+ * What to send for slots nobody fills. "omit": leave the variable out; "empty-string":
+ * send "". Which one Slack accepts for an optional "Slack user ID" variable is to be
+ * confirmed; change it here.
+ */
+export const UNUSED_SLOT: "omit" | "empty-string" = "omit";
+
+/** The variables for a workflow post: user1…user5 (slots), `user` (single), or none. */
+export function workflowUserFields(mode: WorkflowMentions, ids: readonly string[]): Record<string, string> {
+  if (mode === "text-only") return {};
+  if (mode === "user-variable") return ids[0] ? { user: ids[0] } : {};
+  const out: Record<string, string> = {};
+  for (let i = 0; i < WORKFLOW_SLOTS; i++) {
+    if (ids[i]) out[`user${i + 1}`] = ids[i];
+    else if (UNUSED_SLOT === "empty-string") out[`user${i + 1}`] = "";
+  }
+  return out;
+}
+
+/**
+ * One workflow post for a whole nudge. Recipients (de-duplicated, in order) with a Slack
+ * ID fill the user variables; the rest appear as plain "@handle"/"@login" at the start of
+ * the text: people with no ID, and mapped people past the 5th slot ("also: @a, @b").
+ * Single-`user` mode tags only the first mapped person; text-only tags nobody.
+ */
+export function workflowPost(
+  recipients: readonly { login: string; slackId: string | null }[],
+  plainText: string,
+  mode: WorkflowMentions,
+  plainMentionOf: (login: string) => string,
+): { body: Record<string, string>; mentioned: string[]; unmapped: string[] } {
+  const seen = new Set<string>();
+  const people = recipients.filter((r) => {
+    const k = r.login.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  const mapped = mode === "text-only" ? [] : people.filter((r) => r.slackId);
+  const cap = mode === "slots" ? WORKFLOW_SLOTS : mode === "user-variable" ? 1 : 0;
+  const tagged = mapped.slice(0, cap);
+  const extra = mapped.slice(cap);
+  const unmapped = people.filter((r) => !r.slackId).map((r) => r.login);
+  // Text-only: everyone by name, as before. Otherwise: the untagged.
+  const named = mode === "text-only" ? people.map((r) => r.login) : unmapped;
+  const prefix = [...named.map(plainMentionOf), ...(extra.length ? [`also: ${extra.map((r) => plainMentionOf(r.login)).join(", ")}`] : [])].join(" ");
+  return {
+    body: { text: prefix ? `${prefix} ${plainText}` : plainText, ...workflowUserFields(mode, tagged.map((r) => r.slackId!)) },
+    mentioned: tagged.map((r) => r.login),
+    unmapped,
+  };
+}
 
 export async function deliverNudge(
   nudge: Nudge,
@@ -142,7 +201,11 @@ export async function deliverNudge(
   const preview = buildNudgeMessage(nudge, allMentions, opts);
   const workflow = !bot && isValidWebhook(target.webhookUrl) && isWorkflowWebhook(target.webhookUrl);
 
+  const plainOf = (login: string) => plainMention(members as Record<string, ResolvedMember>, login);
+  const post = workflow && resolved.length ? workflowPost(resolved, buildNudgePlainText(nudge, opts), workflowMode, plainOf) : null;
+
   if (dryRun) {
+    if (post) return { dryRun, nudge, preview, deliveries: [{ recipient: "webhook", via: "webhook", ok: true, mentioned: post.mentioned, unmapped: post.unmapped }] };
     return {
       dryRun,
       nudge,
@@ -152,7 +215,7 @@ export async function deliverNudge(
         via: bot ? (r.slackId ? "dm" : target.fallbackChannel ? "channel" : "none") : target.webhookUrl ? "webhook" : "none",
         ok: true,
         slackUserId: r.slackId ?? undefined,
-        mentioned: !!r.slackId && (!workflow || workflowMode === "user-variable"),
+        mentioned: !!r.slackId,
       })),
     };
   }
@@ -201,28 +264,22 @@ export async function deliverNudge(
 
   if (isValidWebhook(target.webhookUrl)) {
     const url = target.webhookUrl;
-    if (workflow && workflowMode === "user-variable" && resolved.length) {
-      // A workflow variable holds one user: one post per recipient, same text, their
-      // member ID in `user` (the workflow's message is "{user} {text}").
-      const text = buildNudgePlainText(nudge, opts);
-      for (const r of resolved) {
-        const res = await postJson(url, r.slackId ? { text, user: r.slackId } : { text: `@${r.login} ${text}` });
-        deliveries.push({
-          recipient: r.login,
-          via: "webhook",
-          ok: res.ok,
-          mentioned: res.ok && !!r.slackId,
-          slackUserId: r.slackId ?? undefined,
-          ...(res.ok ? {} : { error: r.slackId ? `Webhook responded ${res.status}: ${res.detail}` : noIdError(r.login) }),
-        });
-      }
+    if (post) {
+      // One post for everyone: Slack IDs in the user variables, the rest as text.
+      const res = await postJson(url, post.body);
+      deliveries.push({
+        recipient: "webhook",
+        via: "webhook",
+        ok: res.ok,
+        mentioned: res.ok ? post.mentioned : [],
+        unmapped: post.unmapped,
+        ...(res.ok ? {} : { error: `Webhook responded ${res.status}${res.detail ? `: ${res.detail}` : ""}` }),
+      });
       return { dryRun, nudge, preview, deliveries };
     }
-    // One post to the channel. Workflows get plain text with "@login"s; incoming
-    // webhooks get Block Kit, where "<@U123>" mentions work.
-    const body = workflow
-      ? { text: [...nudge.recipients.map((l) => `@${l}`), ""].join(" ") + buildNudgePlainText(nudge, opts) }
-      : { text: preview.text, blocks: preview.blocks };
+    // One post to the channel: Block Kit for incoming webhooks, where "<@U123>" mentions
+    // work (or plain text for a workflow nudge with no recipients).
+    const body = workflow ? { text: buildNudgePlainText(nudge, opts) } : { text: preview.text, blocks: preview.blocks };
     const res = await postJson(url, body);
     const error = res.ok ? undefined : `Webhook responded ${res.status}: ${res.detail}`;
     if (!resolved.length) deliveries.push({ recipient: "webhook", via: "webhook", ok: res.ok, error });
@@ -255,13 +312,14 @@ export interface ChannelTarget {
 
 /**
  * Post one message to a channel: per-team webhook first, then bot + channel.
- * Workflow webhooks get the plain-text copy; `user` (a member ID) fills the
- * workflow's `user` variable when the post is about one person (digests have none).
+ * Workflow webhooks get the plain-text copy; `user` (a member ID) fills the team's user
+ * variable (`user1`, or `user` in single mode) when the post is about one person.
+ * Digests have no single person: text only.
  */
-export async function postChannelMessage(msg: SlackMessage, target: ChannelTarget, opts: { user?: string | null } = {}): Promise<Delivery> {
+export async function postChannelMessage(msg: SlackMessage, target: ChannelTarget, opts: { user?: string | null; mode?: WorkflowMentions } = {}): Promise<Delivery> {
   if (isValidWebhook(target.webhookUrl)) {
     const body = isWorkflowWebhook(target.webhookUrl)
-      ? { text: msg.plainText ?? msg.text, ...(opts.user ? { user: opts.user } : {}) }
+      ? { text: msg.plainText ?? msg.text, ...(opts.user ? workflowUserFields(opts.mode ?? "slots", [opts.user]) : {}) }
       : { text: msg.text, blocks: msg.blocks };
     const res = await postJson(target.webhookUrl, body);
     return res.ok

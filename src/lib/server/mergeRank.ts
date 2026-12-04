@@ -23,7 +23,7 @@ export async function notifyBump(item: PriorityItem, rank: number): Promise<void
   const text = bumpMessage(item.by, item, rank, item.reason);
   const t = route.target;
   // Tag the PR's author through the workflow's `user` variable when the team uses it.
-  const user = route.team.workflowMentions === "user-variable" ? memberIdFor(await deliveryMembers(), item.author) : null;
-  const res = await postChannelMessage({ text, plainText: text } as SlackMessage, { botToken: t.botToken, channel: t.fallbackChannel, webhookUrl: t.webhookUrl }, { user });
+  const user = route.team.workflowMentions === "text-only" ? null : memberIdFor(await deliveryMembers(), item.author);
+  const res = await postChannelMessage({ text, plainText: text } as SlackMessage, { botToken: t.botToken, channel: t.fallbackChannel, webhookUrl: t.webhookUrl }, { user, mode: route.team.workflowMentions });
   if (!res.ok) console.error(`[jetwall] prioritized message for ${item.repo}#${item.number} not sent: ${res.error}`);
 }

@@ -1,4 +1,10 @@
-import { parseTeam, type Team } from "./config";
+import { parseTeam, type Team, type WorkflowMentions } from "./config";
+
+export const WORKFLOW_MENTION_LABEL: Record<WorkflowMentions, string> = {
+  slots: "user1…user5 variables",
+  "user-variable": "single user variable",
+  "text-only": "text only",
+};
 
 /** What browsers see instead of a stored team webhook URL. */
 export const REDACTED_WEBHOOK = "(set on server)";
@@ -75,7 +81,7 @@ export function describeChange(before: Team | undefined, after: Team, kind: Prop
   const repoDrops = before.repos.filter((r) => !after.repos.includes(r));
   if (repoAdds.length) out.push(`Own ${repoAdds.join(", ")}`);
   if (repoDrops.length) out.push(`Stop owning ${repoDrops.join(", ")}`);
-  if (before.workflowMentions !== after.workflowMentions) out.push(`Workflow mentions → ${after.workflowMentions === "text-only" ? "text only" : "user variable"}`);
+  if (before.workflowMentions !== after.workflowMentions) out.push(`Workflow mentions → ${WORKFLOW_MENTION_LABEL[after.workflowMentions]}`);
   return out.length ? out : ["No visible changes"];
 }
 
