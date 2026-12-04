@@ -12,6 +12,7 @@ import {
   type TeamPatch,
   type TeamProposal,
 } from "@/lib/teamRegistry";
+import { EMPTY_PRIORITIES, parsePriorities, type Priorities } from "@/lib/mergeRank";
 import { cleanTeams, isApprover, type Actor, type Backend } from "./index";
 
 export interface RegistryDoc {
@@ -22,6 +23,8 @@ export interface RegistryDoc {
   repos: string[];
   /** The last AUDIT_MAX changes to teams, oldest first. */
   audit: AuditEntry[];
+  /** The Merge Queue page's prioritized PRs (with their own rev and audit log). */
+  priorities: Priorities;
 }
 
 /**
@@ -36,7 +39,7 @@ export interface DocStorage {
   update(fn: (doc: RegistryDoc) => RegistryDoc): Promise<RegistryDoc>;
 }
 
-export const EMPTY_DOC: RegistryDoc = { version: 1, teams: [], proposals: [], repos: [], audit: [] };
+export const EMPTY_DOC: RegistryDoc = { version: 1, teams: [], proposals: [], repos: [], audit: [], priorities: EMPTY_PRIORITIES };
 
 const isAudit = (e: unknown): e is AuditEntry => {
   const a = e as AuditEntry | null;
@@ -68,6 +71,8 @@ export function parseDoc(raw: unknown): RegistryDoc {
     proposals: Array.isArray(o.proposals) ? (o.proposals as TeamProposal[]).filter((p) => p && typeof p.id === "string" && cleanTeams([p.team]).length === 1) : [],
     repos: cleanRepos(o.repos),
     audit: Array.isArray(o.audit) ? o.audit.filter(isAudit).slice(-AUDIT_MAX) : [],
+    // Older docs have none.
+    priorities: parsePriorities(o.priorities),
   };
 }
 
@@ -150,6 +155,12 @@ export function docBackend(storage: DocStorage): Backend {
     read: async () => {
       const d = await storage.read();
       return { teams: d.teams, proposals: d.proposals, repos: d.repos, audit: d.audit };
+    },
+    readPriorities: async () => (await storage.read()).priorities,
+    async updatePriorities(fn) {
+      // Only `priorities` changes: teams, repos, proposals and the team audit pass through.
+      const d = await storage.update((doc) => ({ ...doc, priorities: fn(doc.priorities) }));
+      return d.priorities;
     },
     async addRepos(_actor: Actor, repos: string[]) {
       const d = await storage.update((doc) => ({ ...doc, repos: cleanRepos([...doc.repos, ...repos]) }));

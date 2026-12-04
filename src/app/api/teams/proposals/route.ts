@@ -1,4 +1,5 @@
 import { resolveActor } from "@/lib/server/actor";
+import { crossSiteResponse, isCrossSite } from "@/lib/server/sameOrigin";
 import { channelError, isEmptyPatch, parseIncomingTeam, parseTeamPatch } from "@/lib/teamRegistry";
 import { readRegistry, redactTeam, registryBackend } from "@/lib/server/registry";
 import { TeamConflictError, type Change } from "@/lib/server/registry/store";
@@ -37,6 +38,7 @@ function parseChange(body: Record<string, unknown>): Change | { error: string } 
  */
 export async function POST(req: Request) {
   if (DEMO_ONLY) return demoOnlyResponse();
+  if (isCrossSite(req)) return crossSiteResponse();
   const actor = await resolveActor(req);
   if (!actor) return unauthorized();
   const backend = registryBackend();

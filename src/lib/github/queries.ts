@@ -182,6 +182,23 @@ export const TEAM_MEMBERS_QUERY = /* GraphQL */ `
   }
 `;
 
+/** Just enough to check prioritized PRs: who wrote them, where, and whether they're still open. */
+export const PULL_STATES_QUERY = /* GraphQL */ `
+  query PullStates($ids: [ID!]!) {
+    nodes(ids: $ids) {
+      ... on PullRequest {
+        id
+        number
+        title
+        state
+        author { login }
+        repository { nameWithOwner }
+        mergeQueueEntry { position }
+      }
+    }
+  }
+`;
+
 /** Repos the signed-in user is actively involved in: open PRs they authored,
  * were asked to review, or were mentioned on, plus recent contributions. */
 export const MY_REPOS_QUERY = /* GraphQL */ `

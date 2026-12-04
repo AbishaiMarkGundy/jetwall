@@ -249,8 +249,11 @@ const PREF: Record<NudgeKind, keyof TeamNotify> = {
   QUEUE_BLOCKER: "queueBlocker",
 };
 
-/** Whether a team wants this kind of nudge (its notify toggles). */
-export const teamWants = (team: Team, kind: NudgeKind) => team.notify[PREF[kind]];
+/** Team messages that aren't nudges: "<login> prioritized repo#N" from the Merge Queue page. */
+export type TeamMessageKind = NudgeKind | "PRIORITIZED";
+
+/** Whether a team wants this kind of nudge or message (its notify toggles). */
+export const teamWants = (team: Team, kind: TeamMessageKind) => team.notify[kind === "PRIORITIZED" ? "prioritized" : PREF[kind]];
 
 /** Drop nudges a PR author's team has switched off. PRs outside every team keep all nudges. */
 export function applyTeamPreferences(nudges: Nudge[], teams: Team[]): Nudge[] {

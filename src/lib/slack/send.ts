@@ -1,7 +1,7 @@
 import "server-only";
 import { WebClient } from "@slack/web-api";
 import { teamOf, type SlackMember, type SlackSettings, type Team } from "../config";
-import { teamWants, type Nudge } from "../nudges";
+import { teamWants, type Nudge, type TeamMessageKind } from "../nudges";
 import { buildNudgeMessage, buildNudgeText, type SlackMessage } from "./blocks";
 
 export interface SlackTarget {
@@ -33,7 +33,7 @@ export type NudgeRoute =
   | { kind: "default"; team: Team | null; target: SlackTarget }
   | { kind: "skipped"; team: Team };
 
-export function routeNudge(nudge: Pick<Nudge, "author" | "kind">, teams: Team[] | null, base: SlackTarget): NudgeRoute {
+export function routeNudge(nudge: { author: string; kind: TeamMessageKind }, teams: Team[] | null, base: SlackTarget): NudgeRoute {
   const team = teams ? (teamOf(teams, nudge.author) ?? null) : null;
   if (team && !teamWants(team, nudge.kind)) return { kind: "skipped", team };
   if (team && isValidWebhook(team.slackWebhookUrl)) {

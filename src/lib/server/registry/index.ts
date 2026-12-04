@@ -4,6 +4,7 @@ import { REDACTED_WEBHOOK, type AuditEntry, type RegistryBackend, type TeamPropo
 import { fileStorage } from "./file";
 import { canUseInCluster, inClusterNamespace, inClusterRequest, kubernetesStorage } from "./kubernetes";
 import { docBackend, type Change } from "./store";
+import type { Priorities } from "@/lib/mergeRank";
 
 export interface Actor {
   login: string;
@@ -24,6 +25,10 @@ export interface Backend {
   /** Save immediately (approvers only). Throws TeamConflictError on a stale baseRev. */
   apply(actor: Actor, c: Change): Promise<void>;
   decide(actor: Actor, id: string, decision: "approve" | "reject"): Promise<void>;
+  /** The Merge Queue's prioritized PRs. */
+  readPriorities(): Promise<Priorities>;
+  /** Atomic read-modify-write of the priorities only. `fn` may run more than once (retries) and may throw. */
+  updatePriorities(fn: (p: Priorities) => Priorities): Promise<Priorities>;
 }
 
 let cached: { key: string; backend: Backend | null } | null = null;

@@ -121,6 +121,8 @@ export interface TeamNotify {
   queueBlocker: boolean;
   /** Also post merge-queue blockers to the team channel (not just DM the author). */
   mirrorBlockersToChannel: boolean;
+  /** Post to the team channel when someone prioritizes one of the team's PRs on the Merge Queue page. */
+  prioritized: boolean;
 }
 
 export interface SprintSettings {
@@ -154,6 +156,7 @@ export const DEFAULT_NOTIFY: TeamNotify = {
   followUp: true,
   queueBlocker: true,
   mirrorBlockersToChannel: true,
+  prioritized: false,
 };
 
 export const DEFAULT_SPRINT: SprintSettings = { lengthDays: 14, anchor: "2026-01-05", namePrefix: "Sprint" };
@@ -294,6 +297,7 @@ export function parseTeam(v: unknown, i = 0): Team | null {
       followUp: bool(notify.followUp, DEFAULT_NOTIFY.followUp),
       queueBlocker: bool(notify.queueBlocker, DEFAULT_NOTIFY.queueBlocker),
       mirrorBlockersToChannel: bool(notify.mirrorBlockersToChannel, DEFAULT_NOTIFY.mirrorBlockersToChannel),
+      prioritized: bool(notify.prioritized, DEFAULT_NOTIFY.prioritized),
     },
     ...(Number.isInteger(o.rev) && (o.rev as number) > 0 ? { rev: o.rev as number } : {}),
   };

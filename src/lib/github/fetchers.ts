@@ -28,6 +28,7 @@ import {
   MERGE_MUTATION,
   MERGED_HISTORY_QUERY,
   MY_REPOS_QUERY,
+  PULL_STATES_QUERY,
   VIEWER_QUERY,
 } from "./queries";
 import { GITHUB_CONCURRENCY, pool } from "../pool";
@@ -537,4 +538,42 @@ export async function fetchMyRepos(client: GitHubClient, limit = 25): Promise<Re
   const contributed = (data?.viewer?.repositoriesContributedTo?.nodes ?? []).filter((n: any) => n && !n.isArchived);
   contributed.forEach((n: any, i: number) => bump(n.nameWithOwner, 1 + (contributed.length - i) / contributed.length));
   return [...score.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([r]) => r as RepoSlug);
+}
+
+export interface PullStatus {
+  id: string;
+  number: number;
+  title: string;
+  state: "OPEN" | "MERGED" | "CLOSED";
+  author: string;
+  repo: string;
+  queuePosition: number | null;
+}
+
+/** State of PRs by node id (up to 100 per request). Ids GitHub can't resolve for this token are left out. */
+export async function fetchPullStates(client: GitHubClient, ids: readonly string[]): Promise<PullStatus[]> {
+  const out: PullStatus[] = [];
+  for (const batch of chunks([...new Set(ids)], 100)) {
+    let data: any;
+    try {
+      data = await client(PULL_STATES_QUERY, { ids: batch });
+    } catch (err) {
+      // Unknown ids fail the whole query with NOT_FOUND but still return the rest.
+      if (err instanceof GraphqlResponseError && err.data) data = err.data;
+      else throw err;
+    }
+    for (const n of data?.nodes ?? []) {
+      if (!n?.id || typeof n.number !== "number") continue;
+      out.push({
+        id: n.id,
+        number: n.number,
+        title: n.title ?? "",
+        state: n.state === "MERGED" || n.state === "CLOSED" ? n.state : "OPEN",
+        author: n.author?.login ?? "ghost",
+        repo: n.repository?.nameWithOwner ?? "",
+        queuePosition: typeof n.mergeQueueEntry?.position === "number" ? n.mergeQueueEntry.position : null,
+      });
+    }
+  }
+  return out;
 }
