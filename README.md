@@ -4,9 +4,27 @@ A Tron-inspired, team-first PR workspace for GitHub. It combines a Graphite-styl
 
 It's free and open source, and it is built directly on GitHub's GraphQL API with **zero database**.
 
-![The Launch Grid](docs/queue.png)
+![The inbox: Graphite-style sections for you or your team](docs/screenshots/inbox.png)
 
-## Run it
+## Download the desktop app
+
+The quickest way to try it. No Node.js, Docker or tokens needed.
+
+| | |
+|---|---|
+| **macOS, Apple silicon (M1 and later)** | [jetwall-mac-arm64.dmg](https://github.com/AbishaiMarkGundy/jetwall/releases/latest/download/jetwall-mac-arm64.dmg) |
+| **macOS, Intel** | [jetwall-mac-x64.dmg](https://github.com/AbishaiMarkGundy/jetwall/releases/latest/download/jetwall-mac-x64.dmg) |
+| **Windows 10/11** | [jetwall-windows-x64-setup.exe](https://github.com/AbishaiMarkGundy/jetwall/releases/latest/download/jetwall-windows-x64-setup.exe) |
+
+- **It opens in Demo Mode.** If the [GitHub CLI](https://cli.github.com) is installed and signed in (`gh auth login`), jetwall uses that login and shows your real repos. Signed in after launching? Use **Jetwall → Restart Server**.
+- **Everything stays on your machine.** The app runs jetwall's server on `127.0.0.1` only. Your teams are saved in the app's data folder. Slack and other settings go in **Jetwall → Open Settings File…** (`jetwall.env`).
+- **The builds aren't signed with an Apple or Microsoft certificate yet.**
+  - **macOS:** drag jetwall to Applications. The first time, right-click it → **Open**, or go to System Settings → Privacy & Security → **Open Anyway**.
+  - **Windows:** if SmartScreen appears, click **More info → Run anyway**.
+
+All versions are on the [Releases](https://github.com/AbishaiMarkGundy/jetwall/releases) page.
+
+## Run it from source
 
 | Where | How |
 |---|---|
@@ -31,6 +49,8 @@ jetwall starts in **Demo Mode**: two teams, three repos, a 4-PR merge train, a b
 - **Repos and filtering.** The "N repos selected" picker narrows which repos are shown. The search box accepts `@author`, `repo:api`, `is:failing`, `is:ready`, `is:merged`, and `#123`.
 - **Team sprint strip.** When viewing a team, a banner shows the current sprint and links to the board.
 
+![Viewing the inbox as the Platform team](docs/screenshots/inbox-team.png)
+
 ### Sprint board (Jira / ADO style) · `/board`
 - **Columns:** **Draft → Needs Review → In Review → Approved → Merging → Done**. They are derived from live PR state, so the board never drifts from GitHub.
 - **Sprints.** Each team has its own iteration cadence (length, start date, and name). Use ◀ ▶ to step through past sprints, and look for the carried-over marker on older work.
@@ -50,14 +70,23 @@ jetwall starts in **Demo Mode**: two teams, three repos, a 4-PR merge train, a b
   - Moves with no GitHub equivalent are refused.
 - **Sprint burnup.** A chart of scope versus merged work, so scope creep stays visible.
 
+![Sprint board with WIP limits and people swimlanes](docs/screenshots/board.png)
+
 ### Merge Queue · `/queue`
 Live GitHub merge queues are drawn as tracks converging into the default branch. You get each entry's position, its state (`QUEUED`, `AWAITING_CHECKS`, `MERGEABLE`, `UNMERGEABLE`, `LOCKED`), an ETA countdown, and the merge group. Actions are Enqueue, Dequeue, and Nudge-the-blocker. Repos without a native merge queue get a virtual **Ready to Land** lane.
+
+![Merge queues drawn as trains into main](docs/screenshots/queue.png)
 
 ### Team Insights · `/insights`
 Median time to first review, median time to merge, merge queue wait, throughput, PR size distribution, cycle-time trend, review-load leaderboard, and a bottleneck breakdown.
 - **Viewing as** Everyone or a team (the team's authored PRs; leaderboard limited to its members).
 - **Time range** defaults to **Past 3 Weeks**. Click it for a Datadog-style picker: type `45m`, `12 hours`, `2 weeks`, `last month`, `yesterday`, `Dec 1 - Dec 2`, `12/1`, `since 12/1`, `Dec 2 12pm to now`, `1:00 pm - 7:00 pm` or unix timestamps; or pick a preset (1d … 3mo, Month to Date) or dates from a calendar. ◀ ▶ step the window. Up to 92 days.
 - Your last scope and range are remembered (per GitHub login), as are the inbox's **Viewing as** and the board's team.
+
+<p>
+  <img src="docs/screenshots/insights.png" alt="Team insights: review and merge times, throughput, cycle time" width="49%">
+  <img src="docs/screenshots/insights-range.png" alt="Datadog-style time range picker" width="49%">
+</p>
 
 ### Slack
 - **Nudges.** Four types: Stale PR, Unaddressed Comments, Reviewer Follow-Up, and Merge Queue Blocker/Eviction.
@@ -80,8 +109,17 @@ Material Design 3 styling: tonal surfaces, pill buttons with state layers, and a
 
 The status colors and chart series in each colorblind theme were checked for protanopia, deuteranopia, and normal-vision separation, and for WCAG contrast. Status is never shown by color alone: icons and labels always accompany it. Add `?theme=light-cb` (or any theme id) to a URL to switch.
 
+Every page also works on a phone-sized screen.
+
+<p>
+  <img src="docs/screenshots/light.png" alt="Light, colorblind-safe theme" width="73%">
+  <img src="docs/screenshots/mobile.png" alt="The inbox on a narrow screen" width="24%">
+</p>
+
 ### Keyboard
 `j`/`k` move · `Enter` open · `o`/`Space` preview · `n` nudge · `e` enqueue/merge · `x` collapse · `f` filter · `[` toggle the section sidebar · `i` `b` `q` `a` `,` jump to Inbox/Board/Queue/Insights/Settings · `/` or `⌘K` command palette · `?` help.
+
+![Command palette](docs/screenshots/palette.png)
 
 ## Configuration
 
@@ -106,6 +144,9 @@ Each organization runs **its own** jetwall, and its teams (members, sprint caden
 | **Kubernetes** | the `jetwall-teams` **Secret** in its namespace, written through the Kubernetes API | ✅ etcd | any |
 | Docker Compose | `/data/teams.json` on the `jetwall-data` volume | ✅ volume | 1 |
 | `npm run dev` / `npm run local` | `./.jetwall/teams.json` | ✅ disk | 1 |
+| Desktop app | `teams.json` in the app's data folder (`~/Library/Application Support/jetwall/data` or `%APPDATA%\jetwall\data`) | ✅ disk | 1 |
+
+![Settings → Teams, with where teams are stored](docs/screenshots/teams.png)
 
 **Why a Secret written through the API (not a ConfigMap or a PVC):**
 - A ConfigMap you deploy is **read-only** to the pod, and `kubectl apply` would reset it; teams are edited *in the app*.
@@ -181,14 +222,19 @@ src/
   lib/triage.ts · nudges.ts · analytics.ts · slack/   classifier, nudges, insights, delivery
   lib/demo.ts                 Demo Mode fixtures + in-memory store
 deploy/k8s/                   Kustomize base + example overlay
+desktop/                      Electron shell for the .dmg / .exe (runs the standalone server)
 ```
 
 ## Development
 
 ```bash
 npm run dev         # http://localhost:3000
+npm run desktop:prepare && npm run desktop   # the desktop app, from source
+npm run desktop:dist                         # build a .dmg (macOS) or .exe (Windows) into dist-desktop/
 npm test            # vitest: sections, board, sprints, digest, triage, nudges, analytics, demo
 npm run lint && npm run typecheck && npm run build
 ```
 
 CI ([`ci.yml`](.github/workflows/ci.yml)) runs lint, typecheck, tests, and the build on Ubuntu, Windows, and macOS. It also renders the Kubernetes manifests and validates them with kubeconform.
+
+**Desktop releases.** Pushing a `v*` tag (for example `git tag v0.2.0 && git push origin v0.2.0`) runs [`desktop.yml`](.github/workflows/desktop.yml). It builds the macOS DMGs and the Windows installer and attaches them to a GitHub Release, which is where the download links above point. The desktop app ([`desktop/main.cjs`](desktop/main.cjs)) is a small Electron shell. It runs the same standalone Next.js server as the Docker image, using Electron's built-in Node. To sign and notarize the builds, set electron-builder's `CSC_LINK`, `CSC_KEY_PASSWORD` and `APPLE_*` secrets, and change `identity` in [`electron-builder.yml`](electron-builder.yml).

@@ -1,0 +1,70 @@
+name: desktop
+
+# Builds the desktop app: macOS .dmg (Apple silicon + Intel) and a Windows
+# .exe installer. Pushing a v* tag publishes them as a GitHub Release; the
+# README's download links point at releases/latest.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            args: --mac dmg --arm64 --x64
+          - os: windows-latest
+            args: --win nsis --x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run desktop:prepare
+      - run: npx electron-builder ${{ matrix.args }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: |
+            dist-desktop/*.dmg
+            dist-desktop/*.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: ls -la dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          body: |
+            ## Download
+
+            | | |
+            |---|---|
+            | **macOS, Apple silicon (M1 and later)** | `jetwall-mac-arm64.dmg` |
+            | **macOS, Intel** | `jetwall-mac-x64.dmg` |
+            | **Windows 10/11** | `jetwall-windows-x64-setup.exe` |
+
+            jetwall opens in **Demo Mode**. If the GitHub CLI is installed and signed in (`gh auth login`), it uses that login and shows your real repos. Use **Jetwall → Restart Server** after signing in.
+
+            These builds aren't signed with an Apple or Microsoft certificate yet:
+            - **macOS:** open the DMG and drag jetwall to Applications. The first time, right-click jetwall → **Open**, or go to System Settings → Privacy & Security → **Open Anyway**.
+            - **Windows:** if SmartScreen appears, click **More info → Run anyway**.
