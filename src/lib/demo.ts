@@ -2,6 +2,8 @@
 // without GitHub or Slack tokens. All timestamps are relative to "now", and a
 // tiny in-memory store lets enqueue / dequeue / merge actually change state.
 import { newTeam, type Team } from "./config";
+import { applyRankChange, parseRankChange, prunePriorities, RankError, type Priorities, type PriorityItem } from "./mergeRank";
+import type { MergeRankPayload, MergeRankRequest } from "./mergeRankApi";
 import snapshotMeta from "./demo-snapshot/meta.json";
 import type {
   MergedPullRequest,
@@ -281,6 +283,7 @@ async function store(): Promise<DemoState> {
 export async function resetDemo() {
   await loadSnapshot();
   state = init();
+  rank = null;
 }
 
 const delay = <T,>(v: T, ms = 220) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), ms));
@@ -408,6 +411,61 @@ export async function demoAction(
     });
   }
   return delay({ ok: true }, 300);
+}
+
+// ── Merge Queue priorities (in memory, like the rest of Demo Mode) ─────────
+
+let rank: Priorities | null = null;
+
+function seedPriorities(now = Date.now()): Priorities {
+  const item = (prId: string, repo: string, number: number, title: string, author: string, by: string, h: number, reason: string): PriorityItem => ({
+    prId, repo, number, title, author, by, at: ago(h, now), reason, history: [{ action: "bump", by, at: ago(h, now), reason }],
+  });
+  const items = [
+    item("demo-gridworks/api-806", "gridworks/api", 806, "Idempotency keys for payment retries", "noor", "mira", 5,
+      "Retries are double-charging a handful of customers. Support has 14 open tickets and finance wants it fixed before month end."),
+    item("demo-gridworks/infra-425", "gridworks/infra", 425, "Alerting: page on queue depth > 50", "noor", "omar", 3,
+      "We had no page during Tuesday's backlog. This needs to be live before Friday's load test."),
+  ];
+  const finishedAt = ago(20, now);
+  const recent = [{
+    ...item("demo-gridworks/web-2262", "gridworks/web", 2262, "Fix sign-in redirect loop on Safari", "kai", "lena", 30,
+      "Safari users can't sign in at all after the cookie change. This is blocking the release."),
+    state: "MERGED" as const, finishedAt,
+  }];
+  const audit = [...recent, ...items].map((i) => ({ at: i.at, by: i.by, action: "bump" as const, prId: i.prId, pr: `${i.repo}#${i.number}`, reason: i.reason }));
+  return { rev: 3, items, recent, audit: [...audit, { at: finishedAt, by: "you", action: "prune", prId: recent[0].prId, pr: "gridworks/web#2262", reason: "merged" }] };
+}
+
+const rankStore = () => (rank ??= seedPriorities());
+const rankPayload = (p: Priorities): MergeRankPayload => ({ priorities: p.items, recent: p.recent, rev: p.rev, canManage: true, login: DEMO_VIEWER.login, backend: "demo" });
+
+export async function demoMergeRank(): Promise<MergeRankPayload> {
+  return delay(rankPayload(rankStore()), 120);
+}
+
+/** Same rules as the server. In Demo Mode you're an approver. Throws RankError. */
+export async function demoMergeRankChange(body: MergeRankRequest): Promise<MergeRankPayload> {
+  const s = await store();
+  const now = new Date().toISOString();
+  if (body.action === "prune") {
+    const merged = new Set(s.merged.map((m) => m.id));
+    const open = new Set(s.pulls.map((p) => p.id));
+    const finished = body.prIds.filter((id) => !open.has(id)).map((id) => ({ prId: id, state: merged.has(id) ? ("MERGED" as const) : ("CLOSED" as const) }));
+    rank = prunePriorities(rankStore(), finished, DEMO_VIEWER.login, now);
+    return delay(rankPayload(rank), 120);
+  }
+  const c = parseRankChange(body);
+  if ("error" in c) throw new RankError(c.error, 400);
+  if (c.action === "bump") {
+    const pr = s.pulls.find((p) => p.id === c.prId);
+    if (!pr) throw new RankError("That PR isn't open anymore", 400);
+    if (pr.mergeQueueEntry) throw new RankError(`Already in GitHub's merge queue (#${pr.mergeQueueEntry.position}). GitHub decides that order.`, 400);
+    c.author = pr.author.login;
+    c.title = pr.title;
+  }
+  rank = applyRankChange(rankStore(), c, { login: DEMO_VIEWER.login, approver: true }, now);
+  return delay(rankPayload(rank), 200);
 }
 
 // ── Seeded merge history for Team Insights ────────────────────────────────

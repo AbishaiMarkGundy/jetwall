@@ -41,6 +41,7 @@ const NOTIFY_LABEL: Record<keyof TeamNotify, string> = {
   followUp: "Reviewer follow-ups",
   queueBlocker: "Merge queue blocker / eviction alerts",
   mirrorBlockersToChannel: "Mirror queue blockers to the team channel",
+  prioritized: "Post when someone prioritizes a team PR on the Merge Queue page",
 };
 
 export function TeamsSettings() {

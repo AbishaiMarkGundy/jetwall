@@ -73,9 +73,19 @@ jetwall starts in **Demo Mode**: two sample teams and three sample repos with a 
 ![Sprint board with WIP limits and people swimlanes](docs/screenshots/board.png)
 
 ### Merge Queue · `/queue`
-Live GitHub merge queues are drawn as tracks converging into the default branch. You get each entry's position, its state (`QUEUED`, `AWAITING_CHECKS`, `MERGEABLE`, `UNMERGEABLE`, `LOCKED`), an ETA countdown, and the merge group. Actions are Enqueue, Dequeue, and Nudge-the-blocker. Repos without a native merge queue get a virtual **Ready to Land** lane.
+One ranked list that answers "what should merge next, in order", for the open, non-draft PRs in your repos. Filter it by team (PRs their members wrote) and by repo; rank numbers stay the same for everyone.
 
-![Merge queues drawn as trains into main](docs/screenshots/queue.png)
+- **Prioritized** comes first: PRs someone moved up, in the order the team arranged them. Each shows a *Prioritized* pill with its reason; click it to see who moved it, when, and every reason.
+- **Auto-ranked** is everything else, by stage: in GitHub's native merge queue (shown as *In queue #N*, in GitHub's order) → ready to merge (approved, green CI, no conflicts) → approved but blocked by CI or conflicts → awaiting review → waiting on the author (changes requested or CI failing). Within a stage, the longest-waiting PR comes first: since its approval or last push when ready, otherwise since it was opened.
+
+**Move up** asks for a reason (15–500 characters, shown to everyone) and where to put it: the top of Prioritized or just above another prioritized PR. Anyone signed in can move a PR up. **Move down** and **Remove priority** need a short reason and are open to whoever moved it up last, the PR's author, or an approver (`JETWALL_ADMINS`). PRs in GitHub's own merge queue can't be moved: GitHub decides that order. The server enforces all of this and checks with GitHub that the PR is open and in a shared repo.
+
+The order lives in the shared registry (next to teams), so it survives restarts and every replica sees it. Like team saves, each change names the list revision it started from: if someone else changed it first, you get the current list and are asked to submit again. Every change is written to an audit log (the last 200: who, when, which PR, the reason). Prioritized PRs that merge or close drop out on their own and show under *Recently merged* with their reasons. Ranking uses the PRs the page already loaded, so it costs no extra GitHub requests. Rows still offer Merge or Enqueue, Nudge, and Open PR. Keys: `j`/`k` to move, `u` to move up, `Enter` to open.
+
+Teams can opt in (Settings → Teams → *Post when someone prioritizes a team PR*) to a plain-text Slack message on each bump, through the same team webhook or channel as nudges: `quorra prioritized encom/grid#7 to #2: <reason>`.
+
+![The Merge Queue: prioritized PRs with their reasons, then everything else by stage](docs/screenshots/queue.png)
+
 
 ### Team Insights · `/insights`
 Median time to first review, median time to merge, merge queue wait, throughput, PR size distribution, cycle-time trend, review-load leaderboard, and a bottleneck breakdown.
