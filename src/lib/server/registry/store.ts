@@ -13,6 +13,7 @@ import {
   type TeamProposal,
 } from "@/lib/teamRegistry";
 import { EMPTY_PRIORITIES, parsePriorities, type Priorities } from "@/lib/mergeRank";
+import { EMPTY_IDENTITIES, parseIdentities, type SlackIdentities } from "@/lib/slackIdentity";
 import { cleanTeams, isApprover, type Actor, type Backend } from "./index";
 
 export interface RegistryDoc {
@@ -25,6 +26,8 @@ export interface RegistryDoc {
   audit: AuditEntry[];
   /** The Merge Queue page's prioritized PRs (with their own rev and audit log). */
   priorities: Priorities;
+  /** GitHub login → Slack member ID (and handle), shared across teams. */
+  slackIdentities: SlackIdentities;
 }
 
 /**
@@ -39,7 +42,7 @@ export interface DocStorage {
   update(fn: (doc: RegistryDoc) => RegistryDoc): Promise<RegistryDoc>;
 }
 
-export const EMPTY_DOC: RegistryDoc = { version: 1, teams: [], proposals: [], repos: [], audit: [], priorities: EMPTY_PRIORITIES };
+export const EMPTY_DOC: RegistryDoc = { version: 1, teams: [], proposals: [], repos: [], audit: [], priorities: EMPTY_PRIORITIES, slackIdentities: EMPTY_IDENTITIES };
 
 const isAudit = (e: unknown): e is AuditEntry => {
   const a = e as AuditEntry | null;
@@ -73,6 +76,7 @@ export function parseDoc(raw: unknown): RegistryDoc {
     audit: Array.isArray(o.audit) ? o.audit.filter(isAudit).slice(-AUDIT_MAX) : [],
     // Older docs have none.
     priorities: parsePriorities(o.priorities),
+    slackIdentities: parseIdentities(o.slackIdentities),
   };
 }
 
@@ -161,6 +165,15 @@ export function docBackend(storage: DocStorage): Backend {
       // Only `priorities` changes: teams, repos, proposals and the team audit pass through.
       const d = await storage.update((doc) => ({ ...doc, priorities: fn(doc.priorities) }));
       return d.priorities;
+    },
+    readIdentities: async () => {
+      const d = await storage.read();
+      return { identities: d.slackIdentities, teams: d.teams };
+    },
+    async updateIdentities(fn) {
+      // Only `slackIdentities` changes. `fn` sees the current teams (for permissions).
+      const d = await storage.update((doc) => ({ ...doc, slackIdentities: fn(doc.slackIdentities, doc.teams) }));
+      return d.slackIdentities;
     },
     async addRepos(_actor: Actor, repos: string[]) {
       const d = await storage.update((doc) => ({ ...doc, repos: cleanRepos([...doc.repos, ...repos]) }));

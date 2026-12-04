@@ -67,6 +67,7 @@ export function describeChange(before: Team | undefined, after: Team, kind: Prop
   if (JSON.stringify(before.wipLimits) !== JSON.stringify(after.wipLimits)) out.push("WIP limits changed");
   if (before.slackChannel !== after.slackChannel) out.push(`Slack channel → ${after.slackChannel || "none"}`);
   if (JSON.stringify(before.notify) !== JSON.stringify(after.notify)) out.push("Notification settings changed");
+  if (before.workflowMentions !== after.workflowMentions) out.push(`Workflow mentions → ${after.workflowMentions === "text-only" ? "text only" : "user variable"}`);
   return out.length ? out : ["No visible changes"];
 }
 
@@ -77,7 +78,7 @@ export function describeChange(before: Team | undefined, after: Team, kind: Prop
 // members, webhook or sprint.
 
 /** Team fields a patch may change. The webhook is separate: it can be set, or removed explicitly. */
-export const PATCH_FIELDS = ["name", "members", "githubTeam", "slackChannel", "sprint", "wipLimits", "notify"] as const;
+export const PATCH_FIELDS = ["name", "members", "githubTeam", "slackChannel", "sprint", "wipLimits", "notify", "workflowMentions"] as const;
 export type PatchField = (typeof PATCH_FIELDS)[number];
 
 export type TeamPatch = Partial<Pick<Team, PatchField>> & {

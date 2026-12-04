@@ -4,7 +4,8 @@ import type { Nudge } from "../nudges";
 
 // The shared team registry (server-side, unredacted webhooks), swapped per test.
 let registry: Team[] | null = null;
-vi.mock("@/lib/server/registry", () => ({ registryTeams: async () => registry }));
+let shared: Record<string, { slackId: string; handle?: string }> | null = null;
+vi.mock("@/lib/server/registry", () => ({ registryTeams: async () => registry, registryIdentities: async () => shared, registryRepos: async () => null }));
 
 const { POST } = await import("../../app/api/slack/nudge/route");
 
@@ -39,6 +40,7 @@ beforeEach(() => {
     return new Response("ok", { status: 200 });
   });
   registry = [team("Team A", ["alice"], { slackWebhookUrl: A_HOOK }), team("Team B", ["bob"], { slackWebhookUrl: B_HOOK })];
+  shared = null;
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -115,16 +117,21 @@ describe("manual nudges route to the author's team", () => {
     }
   });
 
-  it("Workflow Builder webhooks get the whole message as mrkdwn text, no blocks", async () => {
+  it("Workflow Builder webhooks get one plain-text post per recipient, with their ID in `user`", async () => {
     registry = [team("Team A", ["alice"], { slackWebhookUrl: WORKFLOW_HOOK })];
-    await send(nudge("alice", { kind: "UNADDRESSED_COMMENTS", threads: [{ url: "https://github.com/org/app/pull/42#c1", path: "src/a.ts", excerpt: "rename this", author: "rev-one" }] }));
-    expect(posts).toHaveLength(1);
-    const body = posts[0].body;
-    expect(Object.keys(body)).toEqual(["text"]);
-    const text = String(body.text);
-    expect(text).toContain("Waiting on review for 30h");
-    expect(text).toContain("<https://github.com/org/app/pull/42|Add retries>");
+    const { json } = await send(nudge("alice", { kind: "UNADDRESSED_COMMENTS", threads: [{ url: "https://github.com/org/app/pull/42#c1", path: "src/a.ts", excerpt: "rename this", author: "rev-one" }] }));
+    expect(posts).toHaveLength(2);
+    // rev-one has no Slack ID: "@rev-one" in the text, no `user`. rev-two (browser map): `user`.
+    expect(Object.keys(posts[0].body)).toEqual(["text"]);
+    expect(String(posts[0].body.text)).toMatch(/^@rev-one 💬 Unaddressed comments · org\/app#42\n/);
+    expect(posts[1].body).toEqual({ text: expect.stringMatching(/^💬 Unaddressed comments/), user: "U222" });
+    const text = String(posts[1].body.text);
     expect(text).toContain("rename this");
-    expect(text).toContain("@rev-one <@U222>");
+    expect(text).toContain("PR: https://github.com/org/app/pull/42");
+    expect(text).not.toMatch(/[*_`]|<[^>]*\|/);
+    expect(json.deliveries.map((d: { recipient: string; mentioned: boolean }) => [d.recipient, d.mentioned])).toEqual([
+      ["rev-one", false],
+      ["rev-two", true],
+    ]);
   });
 });

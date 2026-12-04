@@ -5,6 +5,8 @@ import { BellRing, Copy, Send, X } from "lucide-react";
 import { createContext, Fragment, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
+import { useIdentityLookup, useSlackIdentities } from "@/hooks/useSlackIdentities";
+import { IdentityRow } from "./slack/IdentityEditor";
 import { cx, hoursLabel } from "@/lib/format";
 import { NUDGE_LABEL, nudgeKey, teamWants, type Nudge } from "@/lib/nudges";
 import { teamOf, type SlackSettings, type Team } from "@/lib/config";
@@ -32,15 +34,16 @@ const NudgeCtx = createContext<(n: Nudge | null) => void>(() => {});
 export const useOpenNudge = () => useContext(NudgeCtx);
 
 /** Minimal Slack mrkdwn renderer for previews: links, bold, italics, mentions. */
-function Mrkdwn({ text }: { text: string }) {
-  const parts = text.split(/(<[^>]+>|\*[^*\n]+\*|_[^_\n]+_|\n)/g);
+function Mrkdwn({ text, names }: { text: string; names?: Record<string, string> }) {
+  // Emoji shortcodes first, so ":hourglass_flowing_sand:" isn't read as italics.
+  const parts = text.replace(/:[a-z0-9_+-]+:/g, "◆").split(/(<[^>]+>|\*[^*\n]+\*|_[^_\n]+_|\n)/g);
   const unesc = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
   return (
     <>
       {parts.map((p, i) => {
         if (!p) return null;
         if (p === "\n") return <br key={i} />;
-        if (p.startsWith("<@")) return <span key={i} className="rounded bg-wall/15 px-1 text-wall">@{p.slice(2, -1)}</span>;
+        if (p.startsWith("<@")) return <span key={i} className="rounded bg-wall/15 px-1 text-wall">@{names?.[p.slice(2, -1)] ?? p.slice(2, -1)}</span>;
         if (p.startsWith("<") && p.endsWith(">")) {
           const [url, label] = p.slice(1, -1).split("|");
           return (
@@ -49,16 +52,17 @@ function Mrkdwn({ text }: { text: string }) {
             </a>
           );
         }
-        if (/^\*.+\*$/.test(p)) return <strong key={i}>{unesc(p.slice(1, -1))}</strong>;
+        if (/^\*.+\*$/.test(p)) return <strong key={i}><Mrkdwn text={p.slice(1, -1)} names={names} /></strong>;
         if (/^_.+_$/.test(p)) return <em key={i} className="text-sub/80">{unesc(p.slice(1, -1))}</em>;
-        return <Fragment key={i}>{unesc(p.replace(/:[a-z_]+:/g, "◆"))}</Fragment>;
+        return <Fragment key={i}>{unesc(p)}</Fragment>;
       })}
     </>
   );
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-export function BlockPreview({ blocks }: { blocks: any[] }) {
+/** `names`: Slack ID → how Slack would show that person (handle or login). */
+export function BlockPreview({ blocks, names }: { blocks: any[]; names?: Record<string, string> }) {
   return (
     <div className="space-y-2 rounded-md border border-line bg-[#1a1d21] p-3 text-[13px] leading-relaxed text-[#d1d2d3]">
       <div className="flex items-center gap-2">
@@ -67,8 +71,8 @@ export function BlockPreview({ blocks }: { blocks: any[] }) {
         <span className="rounded bg-[#35373b] px-1 text-[10px] text-[#ababad]">APP</span>
       </div>
       {blocks.map((b, i) => {
-        if (b.type === "context") return <div key={i} className="text-[11px] text-[#ababad]"><Mrkdwn text={b.elements[0].text} /></div>;
-        if (b.type === "section") return <div key={i}><Mrkdwn text={b.text.text} /></div>;
+        if (b.type === "context") return <div key={i} className="text-[11px] text-[#ababad]"><Mrkdwn text={b.elements[0].text} names={names} /></div>;
+        if (b.type === "section") return <div key={i}><Mrkdwn text={b.text.text} names={names} /></div>;
         if (b.type === "header") return <div key={i} className="text-[15px] font-bold text-white">{b.text.text}</div>;
         if (b.type === "divider") return <hr key={i} className="border-[#35373b]" />;
         if (b.type === "actions")
@@ -96,14 +100,21 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
   const { config, teams, nudgeLog, recordNudge } = useWorkspaceConfig();
   const toast = useToast();
 
+  const lookup = useIdentityLookup();
+  const [adding, setAdding] = useState<string | null>(null);
   const mentions = useCallback(
-    (n: Nudge) => {
-      const lookup = (login: string) =>
-        Object.entries(config.slackMembers).find(([k]) => k.toLowerCase() === login.toLowerCase())?.[1];
-      return [...n.recipients.map((l) => (lookup(l)?.slackId ? `<@${lookup(l)!.slackId}>` : `@${l}`)), ...n.teams.map((t) => `@${t}`)];
-    },
-    [config.slackMembers],
+    (n: Nudge) => [...n.recipients.map((l) => (lookup(l).slackId ? `<@${lookup(l).slackId}>` : `@${l}`)), ...n.teams.map((t) => `@${t}`)],
+    [lookup],
   );
+
+  const names = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const l of nudge?.recipients ?? []) {
+      const id = lookup(l);
+      if (id.slackId) out[id.slackId] = id.handle || l;
+    }
+    return out;
+  }, [nudge, lookup]);
 
   const preview = useMemo(
     () => (nudge ? buildNudgeMessage(nudge, mentions(nudge), { appUrl: typeof window !== "undefined" ? window.location.origin + withBase("") : undefined }) : null),
@@ -160,12 +171,15 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
       setSending(false);
     }
   }, [nudge, sending, config, toast, recordNudge, key]);
+  const identities = useSlackIdentities();
+  const canAdd = !!identities.data && identities.data.backend !== "none";
   const destination = nudge ? destinationLabel(nudge, teams, config.slack, config.demoMode) : "";
 
   useHotkeys({ "mod+enter": () => void send() }, !!nudge);
 
   const openNudge = useCallback((n: Nudge | null) => {
     setOpenedAt(Date.now());
+    setAdding(null);
     setNudge(n);
   }, []);
 
@@ -193,12 +207,24 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[11px] uppercase tracking-wider text-mute">To</span>
                     {nudge.recipients.map((r) => {
-                      const mapped = Object.keys(config.slackMembers).some((k) => k.toLowerCase() === r.toLowerCase());
+                      const who = lookup(r);
                       return (
-                        <span key={r} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel py-0.5 pr-2 pl-0.5 text-xs">
+                        <span key={r} data-recipient={r} className={cx("inline-flex items-center gap-1.5 rounded-full border bg-panel py-0.5 pr-2 pl-0.5 text-xs", who.slackId ? "border-iso/40" : "border-clu/40")}>
                           <Avatar login={r} size={18} />
-                          {r}
-                          {!mapped && <span className="text-[10px] text-clu" title="No Slack ID/email mapped: will @mention by GitHub login">unmapped</span>}
+                          {who.slackId ? (
+                            <span title={`Tagged in Slack as ${who.slackId}`}>
+                              {who.handle ? `@${who.handle}` : r} <span className="text-iso">✓</span>
+                            </span>
+                          ) : (
+                            <>
+                              <span>{r} <span className="text-clu">— no Slack ID (won&apos;t be tagged)</span></span>
+                              {canAdd && (
+                                <button type="button" className="text-[11px] text-wall hover:underline" onClick={() => setAdding(adding === r ? null : r)}>
+                                  Add
+                                </button>
+                              )}
+                            </>
+                          )}
                         </span>
                       );
                     })}
@@ -206,7 +232,12 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
                       <Pill key={t} tone="cyan">@{t}</Pill>
                     ))}
                   </div>
-                  <BlockPreview blocks={preview.blocks as never[]} />
+                  {adding && (
+                    <div className="rounded-md border border-line bg-panel-2/40 px-3 py-1">
+                      <IdentityRow login={adding} autoFocus onSaved={() => setAdding(null)} />
+                    </div>
+                  )}
+                  <BlockPreview blocks={preview.blocks as never[]} names={names} />
                   {inCooldown && (
                     <div className="rounded border border-clu/40 bg-clu/5 px-3 py-2 text-xs text-clu">
                       Already nudged {hoursLabel(coolingHours)} ago (cooldown {config.sla.nudgeCooldownHours}h). Sending again is allowed, but be kind.

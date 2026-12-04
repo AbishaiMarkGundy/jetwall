@@ -4,6 +4,8 @@
 import { newTeam, type Team } from "./config";
 import { applyRankChange, parseRankChange, prunePriorities, RankError, type Priorities, type PriorityItem } from "./mergeRank";
 import type { MergeRankPayload, MergeRankRequest } from "./mergeRankApi";
+import { applyIdentityChange, IdentityError, importIdentities, parseIdentityChange, teammatesOf, type SlackIdentities } from "./slackIdentity";
+import type { SlackIdentitiesPayload, SlackIdentityImportResult, SlackIdentityRequest } from "./slackIdentityApi";
 import snapshotMeta from "./demo-snapshot/meta.json";
 import type {
   MergedPullRequest,
@@ -284,6 +286,7 @@ export async function resetDemo() {
   await loadSnapshot();
   state = init();
   rank = null;
+  identities = null;
 }
 
 const delay = <T,>(v: T, ms = 220) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), ms));
@@ -466,6 +469,57 @@ export async function demoMergeRankChange(body: MergeRankRequest): Promise<Merge
   }
   rank = applyRankChange(rankStore(), c, { login: DEMO_VIEWER.login, approver: true }, now);
   return delay(rankPayload(rank), 200);
+}
+
+// ── Slack identities (in memory) ──────────────────────────────────────────
+
+let identities: SlackIdentities | null = null;
+
+function seedIdentities(now = Date.now()): SlackIdentities {
+  // Most sample people have a member ID; kai, omar and you don't yet, so the
+  // "won't be tagged" hints have something to show.
+  const ids: [string, string, string][] = [
+    ["mira", "U0DEMOMIRA", "mira.k"],
+    ["dex", "U0DEMODEX1", "dex"],
+    ["noor", "U0DEMONOOR", "noor.h"],
+    ["rhea", "U0DEMORHEA", "rhea"],
+    ["lena", "U0DEMOLENA", "lena.w"],
+  ];
+  const at = ago(72, now);
+  return {
+    rev: ids.length,
+    members: Object.fromEntries(ids.map(([login, slackId, handle]) => [login, { slackId, handle, updatedBy: login, updatedAt: at }])),
+    audit: ids.map(([login]) => ({ at, by: login, login, field: "slackId (set)" })),
+  };
+}
+
+const identityStore = () => (identities ??= seedIdentities());
+const sampleTeams = () => DEMO_TEAMS.filter((t) => t.id !== "demo-open-source");
+const identityPayload = (s: SlackIdentities): SlackIdentitiesPayload => ({
+  identities: Object.fromEntries(Object.entries(s.members).map(([k, v]) => [k, { slackId: v.slackId, ...(v.handle ? { handle: v.handle } : {}), updatedAt: v.updatedAt, updatedBy: v.updatedBy }])),
+  rev: s.rev,
+  login: DEMO_VIEWER.login,
+  canEdit: { approver: true, logins: [...teammatesOf(DEMO_VIEWER.login, sampleTeams())] },
+  backend: "demo",
+});
+
+export async function demoSlackIdentities(): Promise<SlackIdentitiesPayload> {
+  return delay(identityPayload(identityStore()), 100);
+}
+
+/** Same rules as the server; in Demo Mode you're an approver. Throws IdentityError. */
+export async function demoSlackIdentityChange(body: SlackIdentityRequest): Promise<SlackIdentitiesPayload | SlackIdentityImportResult> {
+  const who = { login: DEMO_VIEWER.login, approver: true };
+  const now = new Date().toISOString();
+  if ("import" in body) {
+    const r = importIdentities(identityStore(), body.import, body.baseRev, who, sampleTeams(), now);
+    identities = r.next;
+    return delay({ ...identityPayload(r.next), imported: r.imported, rejected: r.rejected }, 150);
+  }
+  const c = parseIdentityChange(body);
+  if ("error" in c) throw new IdentityError(c.error, 400);
+  identities = applyIdentityChange(identityStore(), c, who, sampleTeams(), now);
+  return delay(identityPayload(identities), 150);
 }
 
 // ── Seeded merge history for Team Insights ────────────────────────────────

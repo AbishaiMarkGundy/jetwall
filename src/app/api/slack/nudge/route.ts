@@ -1,6 +1,7 @@
 import { LOGIN_RE, parseConfig } from "@/lib/config";
 import type { Nudge, NudgeKind } from "@/lib/nudges";
 import { registryTeams } from "@/lib/server/registry";
+import { deliveryMembers } from "@/lib/server/slackMembers";
 import { resolveGitHubToken } from "@/lib/server/token";
 import { deliverNudge, describeRoute, resolveSlackTarget, routeNudge } from "@/lib/slack/send";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
@@ -78,7 +79,10 @@ export async function POST(req: Request) {
     }
   }
   const appUrl = process.env.JETWALL_APP_URL || new URL(req.url).origin;
-  const result = await deliverNudge(nudge, config.slackMembers, route.target, { dryRun, appUrl });
+  // Shared identities first, then the server's config, then this browser's own map.
+  const members = await deliveryMembers(config.slackMembers);
+  const workflowMentions = route.kind === "team-webhook" ? route.team.workflowMentions : undefined;
+  const result = await deliverNudge(nudge, members, route.target, { dryRun, appUrl, workflowMentions });
   const ok = result.dryRun || result.deliveries.every((d) => d.ok);
   // `route.target` holds the webhook URL: only its description goes back to the browser.
   return Response.json({ ...result, route: describeRoute(route) }, { status: ok ? 200 : 207 });

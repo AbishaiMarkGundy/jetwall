@@ -3,7 +3,8 @@ import type { SlackSettings, Team, WorkspaceConfig } from "@/lib/config";
 import { buildDigestMessage, buildTeamDigest } from "@/lib/digest";
 import { createGitHubClient, fetchMergedHistory, fetchScopedPullRequests, parseRepos } from "@/lib/github/fetchers";
 import type { SlackMessage } from "@/lib/slack/blocks";
-import { mentionResolver, postChannelMessage, resolveSlackTarget, type Delivery } from "@/lib/slack/send";
+import { mentionResolver, plainMentionResolver, postChannelMessage, resolveSlackTarget, type Delivery } from "@/lib/slack/send";
+import { deliveryMembers } from "./slackMembers";
 
 export interface DigestRun {
   team: string;
@@ -34,6 +35,9 @@ export async function runDigests(opts: {
   const [pulls, history] = await Promise.all([fetchScopedPullRequests(client, repos), fetchMergedHistory(client, repos, longest)]);
   const target = resolveSlackTarget(opts.slack ?? null);
   const fallbackWebhook = opts.slack ? null : target.webhookUrl;
+  // Shared identities, then the server's config, then the caller's (browser) map.
+  const members = await deliveryMembers(config.slackMembers);
+  const plain = plainMentionResolver(members);
 
   const runs = await Promise.all(
     teams.map(async (team): Promise<DigestRun> => {
@@ -43,8 +47,9 @@ export async function runDigests(opts: {
         ...digest.blockers.map((b) => b.card.author),
         ...digest.readyToMerge.map((p) => p.author.login),
       ].filter((l) => !l.startsWith("@"));
-      const mention = await mentionResolver(logins, config.slackMembers, target.botToken);
-      const msg = buildDigestMessage(digest, mention, appUrl);
+      const mention = await mentionResolver(logins, members, target.botToken);
+      // Digests are for the whole team: no `user` variable, "@handle"s in the text.
+      const msg = buildDigestMessage(digest, mention, appUrl, plain);
       const channelTarget = {
         botToken: target.botToken,
         channel: team.slackChannel || target.fallbackChannel,
