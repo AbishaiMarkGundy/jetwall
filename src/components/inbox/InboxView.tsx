@@ -170,7 +170,7 @@ export function InboxView() {
       e: () => selected && land(selected.pr),
       x: () => selected && toggleSection(selected.section.id, true),
       f: () => searchRef.current?.focus(),
-      r: () => void pulls.refetch(),
+      r: () => void pulls.refresh(),
       "[": () => setSidebar((s) => !s),
     },
     !drawerId && !editing,
@@ -228,7 +228,7 @@ export function InboxView() {
           )}
         </div>
         <RepoPicker />
-        <Button onClick={() => void pulls.refetch()} disabled={pulls.isFetching} title="Refresh (r)" className="h-8">
+        <Button onClick={() => void pulls.refresh()} disabled={pulls.isFetching} title="Refresh (r)" className="h-8">
           <RefreshCw className={cx("size-3.5", pulls.isFetching && "animate-spin")} />
         </Button>
       </div>

@@ -261,7 +261,7 @@ export function BoardView() {
         {offset !== 0 && <Button onClick={() => setOffset(0)} className="h-8">Back to current</Button>}
         <div className="ml-auto flex items-center gap-2">
           <RepoPicker />
-          <Button onClick={() => { void pulls.refetch(); void history.refetch(); }} disabled={pulls.isFetching} className="h-8" title="Refresh">
+          <Button onClick={() => { void pulls.refresh(); void history.refetch(); }} disabled={pulls.isFetching} className="h-8" title="Refresh">
             <RefreshCw className={cx("size-3.5", pulls.isFetching && "animate-spin")} />
           </Button>
         </div>

@@ -206,9 +206,6 @@ export const DEFAULT_CONFIG: WorkspaceConfig = {
   mergeMethod: "SQUASH",
 };
 
-/** Most repos a workspace can watch; fetchers query them in batches (see github/fetchers.ts). */
-export const MAX_REPOS = 50;
-
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /**
  * A GitHub login: letters, digits and inner hyphens, plus the underscore that
@@ -340,7 +337,7 @@ export function parseConfig(input: unknown): WorkspaceConfig {
   return {
     version: 2,
     demoMode: bool(o.demoMode, DEFAULT_CONFIG.demoMode),
-    repos: strList(o.repos, REPO_RE).slice(0, MAX_REPOS),
+    repos: strList(o.repos, REPO_RE),
     hiddenRepos: strList(o.hiddenRepos, REPO_RE),
     repoGroups: groups,
     teams,

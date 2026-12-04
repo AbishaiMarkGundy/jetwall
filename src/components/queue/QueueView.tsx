@@ -98,7 +98,7 @@ export function QueueView() {
           <Pill tone="emerald"><TrainFront className="size-3" />{stats.queued} queued</Pill>
           <Pill tone={stats.blockers ? "red" : "slate"}><CircleSlash className="size-3" />{stats.blockers} blocking</Pill>
           <Pill tone="cyan"><Rocket className="size-3" />{ready.length} ready</Pill>
-          <Button onClick={() => { void queues.refetch(); void pulls.refetch(); }} disabled={queues.isFetching}>
+          <Button onClick={() => { void queues.refresh(); void pulls.refresh(); }} disabled={queues.isFetching}>
             <RefreshCw className={cx("size-3.5", queues.isFetching && "animate-spin")} />
           </Button>
         </div>

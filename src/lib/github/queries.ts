@@ -1,9 +1,13 @@
 // GraphQL documents. Repos are batched into one request with aliases
 // (r0, r1, ...) so N scoped repositories cost a single round-trip.
 
+/** Every query also reads the token's GraphQL budget, so clients can back off. */
+export const RATE_LIMIT_FIELDS = "rateLimit { remaining limit resetAt }";
+
 export const VIEWER_QUERY = /* GraphQL */ `
   query Viewer {
     viewer { login avatarUrl name }
+    ${RATE_LIMIT_FIELDS}
   }
 `;
 
@@ -57,7 +61,7 @@ export function buildPullsQuery(repoCount: number): string {
       }
     }`,
   ).join("\n");
-  return `query ScopedPulls(${vars}) {${blocks}\n}\n${PR_FIELDS}`;
+  return `query ScopedPulls(${vars}) {${blocks}\n    ${RATE_LIMIT_FIELDS}\n}\n${PR_FIELDS}`;
 }
 
 export function buildTeamsQuery(orgCount: number): string {
@@ -98,7 +102,7 @@ export function buildQueuesQuery(repoCount: number): string {
       }
     }`,
   ).join("\n");
-  return `query RepoMergeQueues(${vars}) {${blocks}\n}`;
+  return `query RepoMergeQueues(${vars}) {${blocks}\n    ${RATE_LIMIT_FIELDS}\n}`;
 }
 
 export const MERGED_HISTORY_QUERY = /* GraphQL */ `
@@ -193,4 +197,33 @@ export const MY_REPOS_QUERY = /* GraphQL */ `
       }
     }
   }
+`;
+
+/**
+ * Incremental refresh, step 1: which PRs in these repos changed since a time.
+ * The search string is built by `changedPullsSearches` (lib/github/incremental.ts).
+ * No state filter, so PRs that were closed or merged since then show up too.
+ */
+export const CHANGED_PULLS_QUERY = /* GraphQL */ `
+  query ChangedPulls($q: String!, $after: String) {
+    search(query: $q, type: ISSUE, first: 100, after: $after) {
+      issueCount
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        ... on PullRequest { id number state updatedAt repository { nameWithOwner } }
+      }
+    }
+    ${RATE_LIMIT_FIELDS}
+  }
+`;
+
+/** Incremental refresh, step 2: full details for just the PRs that changed. */
+export const PULL_DETAILS_QUERY = /* GraphQL */ `
+  query PullDetails($ids: [ID!]!) {
+    nodes(ids: $ids) {
+      ... on PullRequest { state repository { nameWithOwner } ...JetwallPr }
+    }
+    ${RATE_LIMIT_FIELDS}
+  }
+  ${PR_FIELDS}
 `;

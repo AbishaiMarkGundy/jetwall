@@ -1,3 +1,4 @@
+import type { RateLimit } from "./rateLimit";
 // Normalized domain types. Everything GitHub returns is mapped into these
 // shapes once (see lib/github/mappers.ts) so the triage engine, analytics,
 // demo fixtures and UI never touch raw GraphQL payloads.
@@ -151,14 +152,20 @@ export interface PullsPayload {
   /** Recently merged PRs (last few per repo) for "Merging and recently merged". */
   recentlyMerged: PullRequest[];
   errors: string[];
+  /** Latest GitHub GraphQL budget seen for this token (null when no call was made). */
+  rateLimit?: RateLimit | null;
 }
 
 export interface QueuesPayload {
   queues: RepoMergeQueue[];
   errors: string[];
+  /** Latest GitHub GraphQL budget seen for this token (null when no call was made). */
+  rateLimit?: RateLimit | null;
 }
 
 export interface HistoryPayload {
   merged: MergedPullRequest[];
   errors: string[];
+  /** Latest GitHub GraphQL budget seen for this token (null when no call was made). */
+  rateLimit?: RateLimit | null;
 }

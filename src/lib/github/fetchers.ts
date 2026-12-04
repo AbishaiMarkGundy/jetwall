@@ -6,6 +6,7 @@ import { graphql, GraphqlResponseError } from "@octokit/graphql";
 import type {
   HistoryPayload,
   MergedPullRequest,
+  PullRequest,
   PullsPayload,
   QueuesPayload,
   RepoSlug,
@@ -16,6 +17,8 @@ import {
   buildPullsQuery,
   buildQueuesQuery,
   buildTeamsQuery,
+  CHANGED_PULLS_QUERY,
+  PULL_DETAILS_QUERY,
   DEQUEUE_MUTATION,
   CONVERT_TO_DRAFT_MUTATION,
   ENQUEUE_MUTATION,
@@ -26,26 +29,28 @@ import {
   MY_REPOS_QUERY,
   VIEWER_QUERY,
 } from "./queries";
-import { MAX_REPOS } from "../config";
+import { GITHUB_CONCURRENCY, pool } from "../pool";
+import { mergeRateLimit, readRateLimit, type RateLimit } from "../rateLimit";
+import type { PullChange, PullState } from "./incremental";
+import { changedPullsSearches } from "./incremental";
 
-// Shared with parseConfig, so a saved workspace never holds more repos than we fetch.
-export { MAX_REPOS };
 /**
- * Repos per GraphQL request: each repo is an aliased block, so big scopes are
- * split into several requests that run in parallel.
+ * Per-repo work runs through a pool of GITHUB_CONCURRENCY requests, so large
+ * workspaces (100+ repos) never burst past GitHub's secondary rate limits.
  *
  * Pull requests are fetched one repo per request. Per repo the query can touch
  * about 55,250 nodes (50 PRs, each with 40 review threads x 25 comments plus
- * reviews), and GitHub rejects a query over 500,000 nodes, so at most 9 repos
- * would fit. Busy repos also hit GitHub's ~10s timeout on their own, and a
- * timeout fails its whole request: one repo per request means a slow repo
- * costs only itself. (fetchMergedHistory runs one request per repo the same
- * way; even at MAX_REPOS that stays under GitHub's 100 concurrent requests.)
+ * reviews), GitHub rejects a query over 500,000 nodes, and busy repos can hit
+ * GitHub's ~10s timeout on their own: one repo per request means a slow repo
+ * costs only itself. Merge queues are a light query, so 25 repos share one.
  */
-const REPO_BATCH = 25;
-const PULLS_BATCH = 1;
+const QUEUE_BATCH = 25;
+/** Changed PRs per details request (each PR can touch ~1,100 nodes). */
+const DETAILS_BATCH = 10;
+/** Pages (100 PRs each) per changed-PRs search before those repos fall back to a full fetch. */
+const SEARCH_PAGES = 5;
 
-function chunks<T>(items: T[], size: number): T[][] {
+function chunks<T>(items: readonly T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;
@@ -59,16 +64,17 @@ export function createGitHubClient(token: string): GitHubClient {
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
+/** Valid, de-duplicated `owner/name` slugs. No cap: cost is bounded by pooling and incremental refreshes. */
 export function parseRepos(input: unknown): RepoSlug[] {
   if (!Array.isArray(input)) return [];
   const out = new Set<RepoSlug>();
   for (const r of input) {
     if (typeof r === "string" && REPO_RE.test(r.trim())) out.add(r.trim() as RepoSlug);
   }
-  return [...out].slice(0, MAX_REPOS);
+  return [...out];
 }
 
-function repoVars(repos: RepoSlug[]) {
+function repoVars(repos: readonly RepoSlug[]) {
   const vars: Record<string, string> = {};
   repos.forEach((r, i) => {
     const [o, n] = r.split("/");
@@ -79,75 +85,194 @@ function repoVars(repos: RepoSlug[]) {
 }
 
 /**
- * Run a batched query and keep whatever data came back: GitHub returns partial
- * data plus errors when e.g. one repo is inaccessible. We surface those errors
- * per-repo instead of failing the whole inbox.
+ * Run a query and keep whatever data came back: GitHub returns partial data plus
+ * errors when e.g. one repo is inaccessible. We surface those errors per repo
+ * instead of failing the whole inbox. Also reads the token's rate-limit budget.
  */
 async function partial(client: GitHubClient, query: string, vars: Record<string, unknown>) {
+  let data: any;
+  let errors: string[] = [];
   try {
-    return { data: (await client(query, vars)) as any, errors: [] as string[] };
+    data = await client(query, vars);
   } catch (err) {
-    if (err instanceof GraphqlResponseError) {
-      return { data: (err.data ?? {}) as any, errors: err.errors?.map((e) => e.message) ?? [err.message] };
-    }
-    throw err;
+    if (!(err instanceof GraphqlResponseError)) throw err;
+    data = err.data ?? {};
+    errors = err.errors?.map((e) => e.message) ?? [err.message];
   }
+  return { data, errors, rateLimit: readRateLimit(data) };
 }
 
-export async function fetchViewer(client: GitHubClient, owners: string[]): Promise<Viewer> {
-  const { viewer } = (await client(VIEWER_QUERY)) as any;
+const statusOf = (e: unknown) => (e as { status?: unknown })?.status;
+
+/**
+ * Runs per-item GitHub calls through the pool. A GitHub-side failure (5xx, e.g. a
+ * 502 timeout on a very busy repo) costs only that item and is reported in
+ * `errors`; anything else (auth, network) still throws.
+ */
+async function pooled<T, R>(items: readonly T[], fn: (item: T) => Promise<R>, describe: (item: T) => string) {
+  const settled = await pool(items, GITHUB_CONCURRENCY, fn);
+  const fatal = settled.find((r): r is PromiseRejectedResult => r.status === "rejected" && !(Number(statusOf(r.reason)) >= 500));
+  if (fatal) throw fatal.reason;
+  const errorsAt = settled.map((r, i) =>
+    r.status === "rejected" ? `GitHub couldn't load ${describe(items[i])} in time (HTTP ${statusOf(r.reason)}). Very busy repos can time out; try refreshing.` : null,
+  );
+  return {
+    values: settled.map((r) => (r.status === "fulfilled" ? r.value : null)),
+    errorsAt,
+    errors: errorsAt.filter((e): e is string => e !== null),
+  };
+}
+
+/** Matches GitHub's canonical `nameWithOwner` back to the slug the user configured. */
+function repoLookup(repos: readonly RepoSlug[]) {
+  const byLower = new Map(repos.map((r) => [r.toLowerCase(), r]));
+  return (nameWithOwner: unknown): RepoSlug | null => (typeof nameWithOwner === "string" ? (byLower.get(nameWithOwner.toLowerCase()) ?? null) : null);
+}
+
+export async function fetchViewer(client: GitHubClient, owners: string[]): Promise<Viewer & { rateLimit: RateLimit | null }> {
+  const { data: me, rateLimit } = await partial(client, VIEWER_QUERY, {});
+  const viewer = me?.viewer;
+  if (!viewer) throw new Error("GitHub didn't return the signed-in user");
   const orgs = [...new Set(owners)].slice(0, 15);
   let teams: string[] = [];
+  let rl = rateLimit;
   if (orgs.length) {
     const vars: Record<string, string> = { login: viewer.login };
     orgs.forEach((o, i) => (vars[`org${i}`] = o));
     // User-owned repos make `organization` error; partial() keeps the rest.
-    const { data } = await partial(client, buildTeamsQuery(orgs.length), vars);
+    const res = await partial(client, buildTeamsQuery(orgs.length), vars);
+    rl = mergeRateLimit(rl, res.rateLimit);
     teams = orgs.flatMap((_, i) => {
-      const org = data?.[`t${i}`];
+      const org = res.data?.[`t${i}`];
       return org ? (org.teams?.nodes ?? []).map((t: any) => `${org.login}/${t.slug}`) : [];
     });
   }
-  return { login: viewer.login, avatarUrl: viewer.avatarUrl, name: viewer.name ?? null, teams };
+  return { login: viewer.login, avatarUrl: viewer.avatarUrl, name: viewer.name ?? null, teams, rateLimit: rl };
+}
+
+export interface RepoPulls {
+  pulls: PullRequest[];
+  merged: PullRequest[];
 }
 
 /**
- * Runs a per-repo aliased query in batches of REPO_BATCH, in parallel, through
- * partial(). Returns each repo's block (null if missing) in input order, plus
- * every batch's errors: one failing batch doesn't drop the others.
+ * Full fetch: each repo's open and recently merged PRs, one repo per request,
+ * pooled. `byRepo[i]` is null when repo i didn't load; `errorsByRepo[i]` says why.
  */
-async function batchedRepoQuery(client: GitHubClient, repos: RepoSlug[], build: (count: number) => string, size = REPO_BATCH) {
-  const batches = chunks(repos, size);
-  const settled = await Promise.allSettled(batches.map((batch) => partial(client, build(batch.length), repoVars(batch))));
-  // A GitHub-side failure (5xx, e.g. a 502 timeout on very large repos) costs only
-  // that batch. Auth and network errors, or every batch failing, still throw.
-  const statusOf = (e: unknown) => (e as { status?: unknown })?.status;
-  const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === "rejected");
-  const fatal = rejected.find((r) => !(Number(statusOf(r.reason)) >= 500)) ?? (rejected.length === settled.length ? rejected[0] : undefined);
-  if (fatal) throw fatal.reason;
-  const results = settled.map((r, b) =>
-    r.status === "fulfilled"
-      ? r.value
-      : { data: {} as any, errors: [`GitHub couldn't load ${batches[b].join(", ")} in time (HTTP ${statusOf(r.reason)}). Very busy repos can time out; try refreshing.`] },
+export async function fetchRepoPulls(client: GitHubClient, repos: readonly RepoSlug[]) {
+  let rateLimit: RateLimit | null = null;
+  const graphErrors: string[][] = repos.map(() => []);
+  const { values, errorsAt } = await pooled(
+    repos.map((repo, i) => ({ repo, i })),
+    async ({ repo, i }) => {
+      const r = await partial(client, buildPullsQuery(1), repoVars([repo]));
+      rateLimit = mergeRateLimit(rateLimit, r.rateLimit);
+      graphErrors[i].push(...r.errors);
+      const block = r.data?.r0;
+      if (!block) return null;
+      const map = (key: "pullRequests" | "merged") => (block[key]?.nodes ?? []).filter(Boolean).map((pr: any) => mapPullRequest(pr, repo));
+      return { pulls: map("pullRequests"), merged: map("merged").filter((p: PullRequest) => p.mergedAt) } satisfies RepoPulls;
+    },
+    ({ repo }) => repo,
   );
-  const blocks = results.flatMap(({ data }, b) => batches[b].map((repo, i) => ({ repo, block: (data?.[`r${i}`] ?? null) as any })));
-  return { blocks, errors: results.flatMap((r) => r.errors) };
+  const errorsByRepo = graphErrors.map((errs, i) => (errorsAt[i] ? [...errs, errorsAt[i]] : errs));
+  return { byRepo: values, errorsByRepo, errors: errorsByRepo.flat(), rateLimit: rateLimit as RateLimit | null };
 }
 
 export async function fetchScopedPullRequests(client: GitHubClient, repos: RepoSlug[]): Promise<PullsPayload> {
-  const viewerP = fetchViewer(client, repos.map((r) => r.split("/")[0]));
-  if (!repos.length) return { viewer: await viewerP, pulls: [], recentlyMerged: [], errors: [] };
-  const [viewer, { blocks, errors }] = await Promise.all([viewerP, batchedRepoQuery(client, repos, buildPullsQuery, PULLS_BATCH)]);
-  const conn = (key: "pullRequests" | "merged") =>
-    blocks.flatMap(({ repo, block }) => (block?.[key]?.nodes ?? []).filter(Boolean).map((pr: any) => mapPullRequest(pr, repo)));
-  return { viewer, pulls: conn("pullRequests"), recentlyMerged: conn("merged").filter((p: { mergedAt: string | null }) => p.mergedAt), errors };
+  const [{ rateLimit: viewerRate, ...viewer }, res] = await Promise.all([
+    fetchViewer(client, repos.map((r) => r.split("/")[0])),
+    repos.length ? fetchRepoPulls(client, repos) : Promise.resolve({ byRepo: [], errorsByRepo: [], errors: [], rateLimit: null }),
+  ]);
+  return {
+    viewer,
+    pulls: res.byRepo.flatMap((r) => r?.pulls ?? []),
+    recentlyMerged: res.byRepo.flatMap((r) => r?.merged ?? []),
+    errors: res.errors,
+    rateLimit: mergeRateLimit(viewerRate, res.rateLimit),
+  };
 }
 
 export async function fetchRepoMergeQueues(client: GitHubClient, repos: RepoSlug[]): Promise<QueuesPayload> {
-  if (!repos.length) return { queues: [], errors: [] };
-  const { blocks, errors } = await batchedRepoQuery(client, repos, buildQueuesQuery);
-  const queues = blocks.flatMap(({ repo, block }) => (block ? [mapMergeQueue(block, repo)] : []));
-  return { queues, errors };
+  if (!repos.length) return { queues: [], errors: [], rateLimit: null };
+  let rateLimit: RateLimit | null = null;
+  const errors: string[] = [];
+  const batches = chunks(repos, QUEUE_BATCH);
+  const { values, errors: failed } = await pooled(
+    batches,
+    async (batch) => {
+      const r = await partial(client, buildQueuesQuery(batch.length), repoVars(batch));
+      rateLimit = mergeRateLimit(rateLimit, r.rateLimit);
+      errors.push(...r.errors);
+      return batch.flatMap((repo, i) => (r.data?.[`r${i}`] ? [mapMergeQueue(r.data[`r${i}`], repo)] : []));
+    },
+    (batch) => batch.join(", "),
+  );
+  return { queues: values.flatMap((v) => v ?? []), errors: [...errors, ...failed], rateLimit };
+}
+
+/**
+ * Incremental refresh, step 1: PRs in `repos` updated after `since`, open or not,
+ * via as few search queries as GitHub's length limit allows. Repos whose search
+ * failed, or matched more PRs than SEARCH_PAGES pages, are listed in `needFull`.
+ */
+export async function searchChangedPulls(client: GitHubClient, repos: readonly RepoSlug[], since: number) {
+  let rateLimit: RateLimit | null = null;
+  const errors: string[] = [];
+  const needFull = new Set<RepoSlug>();
+  const toRepo = repoLookup(repos);
+  const searches = changedPullsSearches(repos, since);
+  const { values } = await pooled(
+    searches,
+    async ({ q, repos: group }) => {
+      const found: PullChange[] = [];
+      let after: string | null = null;
+      for (let page = 0; page < SEARCH_PAGES; page++) {
+        const r = await partial(client, CHANGED_PULLS_QUERY, { q, after });
+        rateLimit = mergeRateLimit(rateLimit, r.rateLimit);
+        const search = r.data?.search;
+        if (!search) {
+          errors.push(...r.errors);
+          group.forEach((repo) => needFull.add(repo));
+          return found;
+        }
+        for (const n of search.nodes ?? []) {
+          const repo = toRepo(n?.repository?.nameWithOwner);
+          if (repo && typeof n.id === "string") found.push({ id: n.id, repo, state: n.state as PullState });
+        }
+        if (!search.pageInfo?.hasNextPage) return found;
+        after = search.pageInfo.endCursor;
+      }
+      group.forEach((repo) => needFull.add(repo)); // too many changes: cheaper to refetch
+      return found;
+    },
+    ({ repos: group }) => group.join(", "),
+  );
+  values.forEach((v, i) => v === null && searches[i].repos.forEach((repo) => needFull.add(repo)));
+  return { changes: values.flatMap((v) => v ?? []), needFull, errors, rateLimit: rateLimit as RateLimit | null };
+}
+
+/** Incremental refresh, step 2: full details for specific PRs, DETAILS_BATCH per request. */
+export async function fetchPullDetails(client: GitHubClient, ids: readonly string[], repos: readonly RepoSlug[]) {
+  let rateLimit: RateLimit | null = null;
+  const errors: string[] = [];
+  const toRepo = repoLookup(repos);
+  const details = new Map<string, PullChange>();
+  const { errors: failed } = await pooled(
+    chunks(ids, DETAILS_BATCH),
+    async (batch) => {
+      const r = await partial(client, PULL_DETAILS_QUERY, { ids: batch });
+      rateLimit = mergeRateLimit(rateLimit, r.rateLimit);
+      errors.push(...r.errors);
+      for (const n of r.data?.nodes ?? []) {
+        const repo = toRepo(n?.repository?.nameWithOwner);
+        if (!repo || typeof n.id !== "string") continue;
+        details.set(n.id, { id: n.id, repo, state: n.state as PullState, pr: mapPullRequest(n, repo) });
+      }
+    },
+    (batch) => `${batch.length} pull requests`,
+  );
+  return { details, errors: [...errors, ...failed], rateLimit: rateLimit as RateLimit | null };
 }
 
 export async function fetchMergedHistory(
@@ -160,15 +285,18 @@ export async function fetchMergedHistory(
   const iso = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
   const errors: string[] = [];
   const merged: MergedPullRequest[] = [];
+  let rateLimit: RateLimit | null = null;
   // One search per repo keeps each result set under GitHub's 1000-hit cap.
-  await Promise.all(
-    repos.map(async (repo) => {
+  const { errors: failed } = await pooled(
+    repos,
+    async (repo) => {
       let after: string | null = null;
       for (let page = 0; page < maxPages; page++) {
-        const { data, errors: errs } = await partial(client, MERGED_HISTORY_QUERY, {
+        const { data, errors: errs, rateLimit: rl } = await partial(client, MERGED_HISTORY_QUERY, {
           q: `repo:${repo} is:pr is:merged merged:${iso(from)}..${iso(to)}`,
           after,
         });
+        rateLimit = mergeRateLimit(rateLimit, rl);
         errors.push(...errs.map((e) => `${repo}: ${e}`));
         const search = data?.search;
         if (!search) break;
@@ -179,10 +307,11 @@ export async function fetchMergedHistory(
         if (!search.pageInfo?.hasNextPage) break;
         after = search.pageInfo.endCursor;
       }
-    }),
+    },
+    (repo) => repo,
   );
   merged.sort((a, b) => a.mergedAt.localeCompare(b.mergedAt));
-  return { merged: merged.filter((m) => { const t = Date.parse(m.mergedAt); return t >= from && t <= to; }), errors };
+  return { merged: merged.filter((m) => { const t = Date.parse(m.mergedAt); return t >= from && t <= to; }), errors: [...errors, ...failed], rateLimit };
 }
 
 export type QueueAction = "enqueue" | "dequeue" | "merge" | "ready_for_review" | "convert_to_draft";
