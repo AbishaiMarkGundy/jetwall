@@ -2,6 +2,7 @@
 // without GitHub or Slack tokens. All timestamps are relative to "now", and a
 // tiny in-memory store lets enqueue / dequeue / merge actually change state.
 import { newTeam, type Team } from "./config";
+import snapshotMeta from "./demo-snapshot/meta.json";
 import type {
   MergedPullRequest,
   PullRequest,
@@ -13,7 +14,15 @@ import type {
   Viewer,
 } from "./types";
 
-export const DEMO_REPOS: RepoSlug[] = ["gridworks/api", "gridworks/web", "gridworks/infra"];
+/** The made-up sample workspace: drives "You", the merge train and the sample teams. */
+export const SAMPLE_REPOS: RepoSlug[] = ["gridworks/api", "gridworks/web", "gridworks/infra"];
+/**
+ * Real public repos from a read-only snapshot (scripts/demo-snapshot.ts). Shown as-is,
+ * with times shifted so the snapshot reads as current; nothing is ever sent to them.
+ */
+export const SNAPSHOT_REPOS = snapshotMeta.repos as RepoSlug[];
+export const SNAPSHOT_CAPTURED_AT: string = snapshotMeta.capturedAt;
+export const DEMO_REPOS: RepoSlug[] = [...SAMPLE_REPOS, ...SNAPSHOT_REPOS];
 /** Repos with GitHub's native merge queue enabled; infra uses the virtual lane. */
 const QUEUE_ENABLED = new Set<string>(["gridworks/api", "gridworks/web"]);
 
@@ -35,6 +44,13 @@ export const DEMO_TEAMS: Team[] = [
     slackChannel: "#web-team",
     sprint: { lengthDays: 10, anchor: "2026-01-12", namePrefix: "Web" },
     wipLimits: { needs_review: 4, in_review: 3 },
+  },
+  {
+    // A grouping, not a real team: everyone who authored a PR in the snapshot.
+    ...newTeam("Open source (public PRs)", snapshotMeta.authors),
+    id: "demo-open-source",
+    sprint: { lengthDays: 14, anchor: "2026-01-05", namePrefix: "Open source" },
+    wipLimits: {},
   },
 ];
 
@@ -223,17 +239,47 @@ interface DemoState {
 
 let state: DemoState | null = null;
 
-function init(now = Date.now()): DemoState {
-  seq = 0;
-  return { pulls: specs().map((s) => build(s, now)), merged: generateHistory(now, 90) };
+interface Snapshot {
+  capturedAt: string;
+  pulls: PullRequest[];
+  merged: MergedPullRequest[];
 }
 
-function store(): DemoState {
-  if (!state) state = init();
+// Loaded on first use, as its own chunk, so it never weighs on non-demo pages.
+let snapshot: Snapshot | null = null;
+async function loadSnapshot(): Promise<Snapshot> {
+  snapshot ??= (await import("./demo-snapshot/data.json")).default as Snapshot;
+  return snapshot;
+}
+
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+/** Deep copy with every timestamp moved forward by `ms`, so a snapshot taken days ago reads as now. */
+function shiftTimes<T>(v: T, ms: number): T {
+  if (typeof v === "string") return (ISO.test(v) ? new Date(Date.parse(v) + ms).toISOString() : v) as T;
+  if (Array.isArray(v)) return v.map((x) => shiftTimes(x, ms)) as T;
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shiftTimes(x, ms)])) as T;
+  return v;
+}
+
+function init(now = Date.now()): DemoState {
+  seq = 0;
+  const shift = snapshot ? now - Date.parse(snapshot.capturedAt) : 0;
+  return {
+    pulls: [...specs().map((s) => build(s, now)), ...(snapshot ? shiftTimes(snapshot.pulls, shift) : [])],
+    merged: [...generateHistory(now, 90), ...(snapshot ? shiftTimes(snapshot.merged, shift) : [])].sort((a, b) => a.mergedAt.localeCompare(b.mergedAt)),
+  };
+}
+
+async function store(): Promise<DemoState> {
+  if (!state) {
+    await loadSnapshot();
+    state ??= init();
+  }
   return state;
 }
 
-export function resetDemo() {
+export async function resetDemo() {
+  await loadSnapshot();
   state = init();
 }
 
@@ -252,22 +298,24 @@ function mergedAsPull(m: MergedPullRequest): PullRequest {
   };
 }
 
-export function demoPulls(repos?: string[]): Promise<PullsPayload> {
+export async function demoPulls(repos?: string[]): Promise<PullsPayload> {
+  const s = await store();
   const inRepos = (r: string) => !repos?.length || repos.includes(r);
-  const pulls = store().pulls.filter((p) => inRepos(p.repo));
+  const pulls = s.pulls.filter((p) => inRepos(p.repo));
   const since = Date.now() - 3 * 86_400_000;
-  const recentlyMerged = store()
+  const recentlyMerged = s
     .merged.filter((m) => inRepos(m.repo) && Date.parse(m.mergedAt) >= since)
     .map(mergedAsPull);
   return delay({ viewer: DEMO_VIEWER, pulls, recentlyMerged, errors: [] });
 }
 
-export function demoQueues(repos?: string[]): Promise<QueuesPayload> {
+export async function demoQueues(repos?: string[]): Promise<QueuesPayload> {
+  const s = await store();
   const list = DEMO_REPOS.filter((r) => !repos?.length || repos.includes(r));
   const queues: RepoMergeQueue[] = list.map((repo) => {
     const enabled = QUEUE_ENABLED.has(repo);
     const entries = enabled
-      ? store()
+      ? s
           .pulls.filter((p) => p.repo === repo && p.mergeQueueEntry)
           .sort((a, b) => a.mergeQueueEntry!.position - b.mergeQueueEntry!.position)
           .map((p) => ({
@@ -304,17 +352,17 @@ export function demoQueues(repos?: string[]): Promise<QueuesPayload> {
   return delay({ queues, errors: [] });
 }
 
-export function demoHistory(range: number | { from: number; to: number }, repos?: string[]) {
+export async function demoHistory(range: number | { from: number; to: number }, repos?: string[]) {
   const { from, to } = typeof range === "number" ? { from: Date.now() - range * 86_400_000, to: Date.now() } : range;
-  const merged = store().merged.filter((m) => {
+  const merged = (await store()).merged.filter((m) => {
     const t = Date.parse(m.mergedAt);
     return t >= from && t <= to && (!repos?.length || repos.includes(m.repo));
   });
   return delay({ merged, errors: [] as string[] }, 350);
 }
 
-function renumber(repo: string) {
-  store()
+function renumber(s: DemoState, repo: string) {
+  s
     .pulls.filter((p) => p.repo === repo && p.mergeQueueEntry)
     .sort((a, b) => a.mergeQueueEntry!.position - b.mergeQueueEntry!.position)
     .forEach((p, i) => (p.mergeQueueEntry!.position = i + 1));
@@ -324,7 +372,7 @@ export async function demoAction(
   action: "enqueue" | "dequeue" | "merge" | "ready_for_review" | "convert_to_draft",
   pullRequestId: string,
 ) {
-  const s = store();
+  const s = await store();
   const pr = s.pulls.find((p) => p.id === pullRequestId);
   if (!pr) throw new Error("PR not found in demo data");
   if (action === "enqueue") {
@@ -334,7 +382,7 @@ export async function demoAction(
     pr.lastEvictedAt = null;
   } else if (action === "dequeue") {
     pr.mergeQueueEntry = null;
-    renumber(pr.repo);
+    renumber(s, pr.repo);
   } else if (action === "ready_for_review") {
     pr.isDraft = false;
     pr.updatedAt = new Date().toISOString();
@@ -390,7 +438,7 @@ export function generateHistory(now = Date.now(), days = 30): MergedPullRequest[
     const weekday = new Date(now - d * 86_400_000).getUTCDay();
     const count = weekday === 0 || weekday === 6 ? Math.floor(rnd() * 2) : 2 + Math.floor(rnd() * 4);
     for (let i = 0; i < count; i++) {
-      const repo = DEMO_REPOS[Math.floor(rnd() * DEMO_REPOS.length)];
+      const repo = SAMPLE_REPOS[Math.floor(rnd() * SAMPLE_REPOS.length)];
       const author = people[Math.floor(rnd() * people.length)];
       const mergedAt = now - d * 86_400_000 - rnd() * 10 * H;
       const waitReview = 0.3 + rnd() ** 2 * 26; // long tail of slow first reviews
