@@ -28,11 +28,18 @@ export interface SlackIdentities {
   rev: number;
   /** Keyed by lowercase GitHub login. */
   members: Record<string, SlackIdentity>;
+  /**
+   * Lowercase login → team id: where this person's PRs go when they're on several
+   * teams and no team owns the repo. Same edit rules as the Slack ID.
+   */
+  primaryTeams: Record<string, string>;
   /** The last IDENTITY_AUDIT_MAX changes, oldest first. */
   audit: IdentityAuditEntry[];
 }
 
-export const EMPTY_IDENTITIES: SlackIdentities = { rev: 0, members: {}, audit: [] };
+export const EMPTY_IDENTITIES: SlackIdentities = { rev: 0, members: {}, primaryTeams: {}, audit: [] };
+
+const TEAM_ID_RE = /^[\w.-]{1,60}$/;
 export const IDENTITY_AUDIT_MAX = 200;
 export const MEMBER_ID_HELP = "In Slack: click the person's name → View full profile → ⋮ → Copy member ID";
 
@@ -83,8 +90,11 @@ export function parseIdentities(raw: unknown): SlackIdentities {
       return !!x && typeof x.at === "string" && typeof x.by === "string" && typeof x.login === "string" && typeof x.field === "string";
     })
     .slice(-IDENTITY_AUDIT_MAX);
+  const primaryTeams: Record<string, string> = {};
+  const pt = o.primaryTeams && typeof o.primaryTeams === "object" ? (o.primaryTeams as Record<string, unknown>) : {};
+  for (const [login, id] of Object.entries(pt)) if (LOGIN_RE.test(login) && typeof id === "string" && TEAM_ID_RE.test(id)) primaryTeams[lc(login)] = id;
   const rev = Number(o.rev);
-  return { rev: Number.isInteger(rev) && rev >= 0 ? rev : 0, members, audit };
+  return { rev: Number.isInteger(rev) && rev >= 0 ? rev : 0, members, primaryTeams, audit };
 }
 
 // ── Changes ──────────────────────────────────────────────────────────────────
@@ -95,6 +105,8 @@ export interface IdentityChange {
   slackId?: string;
   /** Set or change the handle; "" clears it. Omit to leave it. */
   handle?: string;
+  /** Set the person's primary team; null clears it. Omit to leave it. */
+  primaryTeamId?: string | null;
   remove?: true;
   baseRev: number;
 }
@@ -113,7 +125,12 @@ export function parseIdentityChange(body: unknown): IdentityChange | { error: st
     change.slackId = String(o.slackId).trim();
   }
   if (o.handle !== undefined) change.handle = cleanHandle(o.handle);
-  if (change.slackId === undefined && change.handle === undefined) return { error: "Nothing to change" };
+  if (o.primaryTeamId === null || o.primaryTeamId === "") change.primaryTeamId = null;
+  else if (o.primaryTeamId !== undefined) {
+    if (typeof o.primaryTeamId !== "string" || !TEAM_ID_RE.test(o.primaryTeamId)) return { error: "Expected a team id" };
+    change.primaryTeamId = o.primaryTeamId;
+  }
+  if (change.slackId === undefined && change.handle === undefined && change.primaryTeamId === undefined) return { error: "Nothing to change" };
   return change;
 }
 
@@ -171,23 +188,41 @@ export function applyIdentityChange(
   const entries: IdentityAuditEntry[] = [];
   const log = (field: string) => entries.push({ at: now, by: actor.login, login: key, field });
   const members = { ...s.members };
+  const primaryTeams = { ...s.primaryTeams };
+
+  if (c.primaryTeamId !== undefined && !c.remove) {
+    const was = s.primaryTeams[key];
+    if (c.primaryTeamId === null) {
+      if (was) {
+        delete primaryTeams[key];
+        log("primaryTeam (removed)");
+      }
+    } else if (c.primaryTeamId !== was) {
+      const team = teams.find((t) => t.id === c.primaryTeamId);
+      if (!team) throw new IdentityError("That team no longer exists", 400);
+      if (!team.members.some((m) => lc(m) === key)) throw new IdentityError(`${c.login} isn't on ${team.name}`, 400);
+      primaryTeams[key] = team.id;
+      log(`primaryTeam (${was ? "changed" : "set"})`);
+    }
+  }
 
   if (c.remove) {
     if (!cur) throw new IdentityError(`${c.login} has no Slack ID to remove`, 400);
     delete members[key];
     log("slackId (removed)");
     if (cur.handle) log("handle (removed)");
-  } else {
+  } else if (c.slackId !== undefined || c.handle !== undefined) {
     const slackId = c.slackId ?? cur?.slackId;
     if (!slackId) throw new IdentityError(`Add ${c.login}'s Slack member ID first`, 400);
     const handle = c.handle === undefined ? cur?.handle : c.handle || undefined;
     if (!cur) log("slackId (set)");
     else if (cur.slackId !== slackId) log("slackId (changed)");
+    const before = entries.length;
     if ((cur?.handle ?? "") !== (handle ?? "")) log(`handle (${!cur?.handle ? "set" : handle ? "changed" : "removed"})`);
-    if (!entries.length) return s; // nothing changed: no new revision
-    members[key] = { slackId, ...(handle ? { handle } : {}), updatedBy: actor.login, updatedAt: now };
+    if (!cur || cur.slackId !== slackId || entries.length > before) members[key] = { slackId, ...(handle ? { handle } : {}), updatedBy: actor.login, updatedAt: now };
   }
-  return { rev: s.rev + 1, members, audit: [...s.audit, ...entries].slice(-IDENTITY_AUDIT_MAX) };
+  if (!entries.length) return s; // nothing changed: no new revision
+  return { rev: s.rev + 1, members, primaryTeams, audit: [...s.audit, ...entries].slice(-IDENTITY_AUDIT_MAX) };
 }
 
 /**

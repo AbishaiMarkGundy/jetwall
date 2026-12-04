@@ -4,6 +4,8 @@ import type { RegistryBackend } from "./teamRegistry";
 export interface SlackIdentitiesPayload {
   /** Keyed by lowercase GitHub login. `updatedBy` only for approvers. */
   identities: Record<string, { slackId: string; handle?: string; updatedAt: string; updatedBy?: string }>;
+  /** Lowercase login → primary team id, for people on several teams. */
+  primaryTeams: Record<string, string>;
   rev: number;
   /** The signed-in user. */
   login: string | null;
@@ -17,7 +19,7 @@ export interface SlackIdentitiesPayload {
 }
 
 export type SlackIdentityRequest =
-  | { login: string; slackId?: string; handle?: string; baseRev: number }
+  | { login: string; slackId?: string; handle?: string; primaryTeamId?: string | null; baseRev: number }
   | { login: string; remove: true; baseRev: number }
   | { import: { login: string; slackId?: string; handle?: string }[]; baseRev: number };
 

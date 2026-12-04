@@ -22,7 +22,7 @@ function payload(s: SlackIdentities, teams: Team[], actor: Actor, backend: Slack
   for (const [login, v] of Object.entries(s.members)) {
     identities[login] = { slackId: v.slackId, ...(v.handle ? { handle: v.handle } : {}), updatedAt: v.updatedAt, ...(approver ? { updatedBy: v.updatedBy } : {}) };
   }
-  return { identities, rev: s.rev, login: actor.login, canEdit: { approver, logins: [...teammatesOf(actor.login, teams)] }, backend };
+  return { identities, primaryTeams: s.primaryTeams, rev: s.rev, login: actor.login, canEdit: { approver, logins: [...teammatesOf(actor.login, teams)] }, backend };
 }
 
 /** Everyone's Slack member ID (signed-in users only). No GitHub or Slack calls. */

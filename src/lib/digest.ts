@@ -7,9 +7,12 @@ import { sprintAt, sprintProgress, fmtSprintRange, type Sprint } from "./sprint"
 import { isReadyToLand, isStale } from "./triage";
 import type { MergedPullRequest, PullRequest } from "./types";
 import type { SlackMessage } from "./slack/blocks";
+import { digestFilter } from "./teamRepos";
 
 export interface TeamDigest {
   team: Pick<Team, "id" | "name" | "slackChannel">;
+  /** What the digest counts: the team's repos, or (owning none) its members' PRs. */
+  scope: { kind: "repos" | "members"; count: number };
   sprint: Sprint & { day: number; daysLeft: number; range: string };
   progress: { done: number; total: number };
   needsReview: { pr: PullRequest; requested: string[]; stale: boolean }[];
@@ -23,17 +26,23 @@ const lc = (s: string) => s.toLowerCase();
 export function buildTeamDigest(team: Team, open: PullRequest[], merged: MergedPullRequest[], sla: SlaRules, now = Date.now()): TeamDigest {
   const sp = sprintAt(team.sprint, now);
   const prog = sprintProgress(sp, now);
-  const board = buildBoard({ open, merged, sprint: sp, team, staleAfterHours: sla.staleAfterHours, now, swimlane: "none", quick: {} });
+  // A team that owns repos gets a digest of exactly those repos; otherwise its members' PRs.
+  const scope = digestFilter(team);
+  const board = buildBoard({ open, merged, sprint: sp, team, staleAfterHours: sla.staleAfterHours, now, swimlane: "none", quick: {}, scope: scope.test });
   const members = new Set(team.members.map(lc));
   const githubTeam = lc(team.githubTeam);
-  const live = open.filter((p) => !p.mergedAt && !p.isDraft);
+  const byRepo = scope.kind === "repos";
+  const live = open.filter((p) => !p.mergedAt && !p.isDraft && (!byRepo || scope.test(p)));
 
   const needsReview = live
     .filter((p) => !p.mergeQueueEntry)
     .map((p) => ({
       pr: p,
+      // Repo scope: everyone asked to review the team's PRs. Member scope: the team's members (and GitHub team).
       requested: p.reviewRequests.flatMap((r) =>
-        r.kind === "user" ? (members.has(lc(r.login)) ? [r.login] : []) : lc(`${r.org}/${r.slug}`) === githubTeam ? [`@${r.slug}`] : [],
+        r.kind === "user"
+          ? byRepo || members.has(lc(r.login)) ? [r.login] : []
+          : byRepo || lc(`${r.org}/${r.slug}`) === githubTeam ? [`@${r.slug}`] : [],
       ),
       stale: isStale(p, sla.staleAfterHours, now),
     }))
@@ -44,7 +53,7 @@ export function buildTeamDigest(team: Team, open: PullRequest[], merged: MergedP
     .filter((c) => c.flags.some((f) => BLOCKING_FLAGS.includes(f)))
     .map((card) => ({ card, reasons: card.flags.filter((f) => BLOCKING_FLAGS.includes(f)).map((f) => FLAG_LABEL[f]) }));
 
-  const readyToMerge = live.filter((p) => isReadyToLand(p) && (!members.size || members.has(lc(p.author.login))));
+  const readyToMerge = live.filter((p) => isReadyToLand(p) && scope.test(p));
 
   const wipBreaches = BOARD_COLUMNS.flatMap((col) => {
     const limit = team.wipLimits[col];
@@ -54,6 +63,7 @@ export function buildTeamDigest(team: Team, open: PullRequest[], merged: MergedP
 
   return {
     team: { id: team.id, name: team.name, slackChannel: team.slackChannel },
+    scope: { kind: scope.kind, count: scope.count },
     sprint: { ...sp, ...prog, range: fmtSprintRange(sp) },
     progress: { done: board.done, total: board.total - board.columns.draft.length },
     needsReview,
@@ -70,6 +80,12 @@ function bar(fraction: number, width = 14) {
   return "█".repeat(filled) + "░".repeat(width - filled);
 }
 
+/** "Platform (24 repos)", or "Platform (9 members)" for a team that owns no repos. */
+export function digestTitle(d: TeamDigest): string {
+  const n = d.scope.count;
+  return `${d.team.name} (${n} ${d.scope.kind === "repos" ? (n === 1 ? "repo" : "repos") : n === 1 ? "member" : "members"})`;
+}
+
 const flat = (s: string) => s.replace(/\s+/g, " ").replace(/[<>]/g, "").trim();
 
 /**
@@ -79,7 +95,7 @@ const flat = (s: string) => s.replace(/\s+/g, " ").replace(/[<>]/g, "").trim();
 export function buildDigestPlainText(d: TeamDigest, mention: (login: string) => string, appUrl?: string): string {
   const pct = d.progress.total ? Math.round((d.progress.done / d.progress.total) * 100) : 0;
   const lines = [
-    `📋 ${d.team.name} · daily digest`,
+    `📋 ${digestTitle(d)} · daily digest`,
     `${flat(d.sprint.name)} · ${d.sprint.range} · day ${d.sprint.day}/${d.sprint.totalDays} · ${d.sprint.daysLeft} day(s) left`,
     `Sprint progress: ${d.progress.done}/${d.progress.total} PRs merged (${pct}%)`,
   ];
@@ -119,7 +135,7 @@ export function buildDigestPlainText(d: TeamDigest, mention: (login: string) => 
 export function buildDigestMessage(d: TeamDigest, mention: (login: string) => string, appUrl?: string, plainMention: (login: string) => string = (l) => `@${l}`): SlackMessage {
   const pct = d.progress.total ? d.progress.done / d.progress.total : 0;
   const blocks: unknown[] = [
-    { type: "header", text: { type: "plain_text", text: `${d.team.name} · daily digest` } },
+    { type: "header", text: { type: "plain_text", text: `${digestTitle(d)} · daily digest` } },
     {
       type: "context",
       elements: [{ type: "mrkdwn", text: `:calendar: *${esc(d.sprint.name)}* · ${d.sprint.range} · day ${d.sprint.day}/${d.sprint.totalDays} · ${d.sprint.daysLeft} day(s) left` }],
@@ -175,7 +191,7 @@ export function buildDigestMessage(d: TeamDigest, mention: (login: string) => st
     });
   }
   return {
-    text: `${d.team.name} digest: ${d.progress.done}/${d.progress.total} merged, ${d.needsReview.length} need review, ${d.blockers.length} blocked`,
+    text: `${digestTitle(d)}: ${d.progress.done}/${d.progress.total} merged, ${d.needsReview.length} need review, ${d.blockers.length} blocked`,
     blocks,
     plainText: buildDigestPlainText(d, plainMention, appUrl),
   };

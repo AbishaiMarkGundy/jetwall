@@ -7,7 +7,8 @@
 // it repeats every `repeatEveryHours` after that. Running the cron once per
 // window therefore sends each alert once per repeat period without storing
 // anything anywhere.
-import { teamOf, type SlaRules, type Team, type TeamNotify } from "./config";
+import { pickTeam } from "./teamRepos";
+import { type SlaRules, type Team, type TeamNotify } from "./config";
 import {
   authorRepliedThreads,
   isCiFailing,
@@ -255,10 +256,10 @@ export type TeamMessageKind = NudgeKind | "PRIORITIZED";
 /** Whether a team wants this kind of nudge or message (its notify toggles). */
 export const teamWants = (team: Team, kind: TeamMessageKind) => team.notify[kind === "PRIORITIZED" ? "prioritized" : PREF[kind]];
 
-/** Drop nudges a PR author's team has switched off. PRs outside every team keep all nudges. */
-export function applyTeamPreferences(nudges: Nudge[], teams: Team[]): Nudge[] {
+/** Drop nudges the PR's team (see pickTeam) has switched off. PRs outside every team keep all nudges. */
+export function applyTeamPreferences(nudges: Nudge[], teams: Team[], primaryTeams?: Record<string, string> | null): Nudge[] {
   return nudges.filter((n) => {
-    const team = teamOf(teams, n.author);
+    const { team } = pickTeam(n, teams, primaryTeams);
     return !team || teamWants(team, n.kind);
   });
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { teamFilter } from "@/lib/teamRepos";
 import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, CircleSlash, Flag, GitMerge, Hourglass, LineChart as LineIcon, MessageSquareWarning, RefreshCw, Search, Undo2, Users } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
@@ -180,12 +181,11 @@ export function BoardView() {
 
   const burn = useMemo(() => {
     if (!sprint || !now || !team) return [];
-    const members = team.members.length ? new Set(team.members.map((m) => m.toLowerCase())) : null;
-    const inTeam = (l: string) => !members || members.has(l.toLowerCase());
+    const inTeam = teamFilter(team);
     return burnup(
       [
-        ...open.filter((p) => !p.isDraft && inTeam(p.author.login)).map((p) => ({ createdAt: p.createdAt, mergedAt: null })),
-        ...merged.filter((m) => inTeam(m.author)).map((m) => ({ createdAt: m.readyAt, mergedAt: m.mergedAt })),
+        ...open.filter((p) => !p.isDraft && inTeam(p)).map((p) => ({ createdAt: p.createdAt, mergedAt: null })),
+        ...merged.filter(inTeam).map((m) => ({ createdAt: m.readyAt, mergedAt: m.mergedAt })),
       ],
       sprint,
       now,

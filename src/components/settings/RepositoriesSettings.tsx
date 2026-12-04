@@ -1,13 +1,16 @@
 "use client";
 
 import { Share2, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useRepoOwnership } from "@/hooks/useRepoOwnership";
+import { cx } from "@/lib/format";
+import { assignRepo, repoKey } from "@/lib/teamRepos";
 import { useQueryClient } from "@tanstack/react-query";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
 import { withBase } from "@/lib/basePath";
 import type { SharedReposPayload } from "@/lib/types";
 import { ListEditor } from "../ui/ListEditor";
-import { Button } from "../ui/primitives";
+import { Button, Pill } from "../ui/primitives";
 import { useToast } from "../ui/Toast";
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -26,21 +29,52 @@ export function repositoriesHint(shared: boolean): string {
  * the list lives in this browser.
  */
 export function RepositoriesSettings() {
-  const { config, update, sharedRepos, refetchSharedRepos } = useWorkspaceConfig();
+  const { config, update, sharedRepos, refetchSharedRepos, refetchRegistry, teams: allTeams } = useWorkspaceConfig();
+  const own = useRepoOwnership();
   const qc = useQueryClient();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   /** Repos the server refused to add: kept on screen (a toast alone is gone in seconds). */
   const [rejected, setRejected] = useState<string[]>([]);
+  /** Team for repos added next: the user's primary team until they pick ("" = no team yet). */
+  const [picked, setPicked] = useState<string | null>(null);
+  const teamId = picked ?? (own.myPrimary && own.teams.some((t) => t.id === own.myPrimary) ? own.myPrimary : "");
+
+  const teamPicker = own.teams.length > 0 && (
+    <label className="flex flex-wrap items-center gap-2 text-[11px] text-sub/80">
+      New repos go to
+      <select value={teamId} onChange={(e) => setPicked(e.target.value)} aria-label="Team for new repos" className={selectCls}>
+        <option value="">No team yet</option>
+        {own.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+      </select>
+    </label>
+  );
 
   if (!sharedRepos || sharedRepos.backend === "none") {
-    return <ListEditor multiline items={config.repos} onChange={(repos) => update({ repos })} placeholder={"acme/api\nacme/web"} validate={(s) => REPO_RE.test(s)} />;
+    return (
+      <div className="space-y-3">
+        {teamPicker}
+        <ListEditor multiline items={config.repos} placeholder={"acme/api\nacme/web"} validate={(s) => REPO_RE.test(s)}
+          onChange={(repos) => {
+            // Local teams: new repos go to the picked team; removed repos leave their team.
+            const before = new Set(config.repos.map(repoKey));
+            const after = new Set(repos.map(repoKey));
+            update((c) => {
+              let teams = c.teams.length ? c.teams : allTeams;
+              for (const r of repos) if (teamId && !before.has(repoKey(r))) teams = assignRepo(teams, r, teamId).teams;
+              for (const r of c.repos) if (!after.has(repoKey(r))) teams = assignRepo(teams, r, null).teams;
+              return { repos, ...(teams !== c.teams && (c.teams.length || teamId) ? { teams } : {}) };
+            });
+          }} />
+        <RepoOwners />
+      </div>
+    );
   }
 
   const shared = new Set(sharedRepos.repos.map((r) => r.toLowerCase()));
   const localOnly = config.repos.filter((r) => !shared.has(r.toLowerCase()));
 
-  async function send(body: { add?: string[]; remove?: string[] }) {
+  async function send(body: { add?: string[]; remove?: string[]; teamId?: string }) {
     setBusy(true);
     try {
       const res = await fetch(withBase("/api/repos"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -53,6 +87,13 @@ export function RepositoriesSettings() {
         toast({ tone: "warn", title: `Couldn't add ${json.rejected.length} ${json.rejected.length === 1 ? "repo" : "repos"}`, body: `Not found, or your GitHub access can't see: ${json.rejected.slice(0, 5).join(", ")}${json.rejected.length > 5 ? "…" : ""}` });
       }
       if (body.add?.length && added > 0) toast({ tone: "ok", title: `Shared ${added} ${added === 1 ? "repo" : "repos"} with everyone on this jetwall` });
+      const a = (json as { assigned?: { teamId: string; skipped: string[]; proposed: boolean } }).assigned;
+      if (a) {
+        refetchRegistry();
+        const name = own.teams.find((t) => t.id === a.teamId)?.name ?? a.teamId;
+        if (a.proposed) toast({ tone: "ok", title: `Proposed: ${name} owns the new repos`, body: "An approver can accept it in Settings → Teams" });
+        if (a.skipped.length) toast({ tone: "info", title: `Already owned by another team: ${a.skipped.join(", ")}`, body: "Change it below if it should move." });
+      }
       if (body.remove?.length) toast({ tone: "ok", title: `Removed ${body.remove.length} shared ${body.remove.length === 1 ? "repo" : "repos"}` });
       return json;
     } catch (e) {
@@ -69,7 +110,7 @@ export function RepositoriesSettings() {
     const after = new Set(next.map((r) => r.toLowerCase()));
     const add = next.filter((r) => !before.has(r.toLowerCase()));
     const remove = sharedRepos.repos.filter((r) => !after.has(r.toLowerCase()));
-    if (add.length || remove.length) void send({ add, remove });
+    if (add.length || remove.length) void send({ add, remove, ...(add.length && teamId ? { teamId } : {}) });
   };
 
   const shareLocal = async () => {
@@ -81,6 +122,7 @@ export function RepositoriesSettings() {
 
   return (
     <div className="space-y-3">
+      {teamPicker}
       <ListEditor multiline items={sharedRepos.repos} onChange={onChange} canRemove={sharedRepos.canRemove} busy={busy} placeholder={"acme/api\nacme/web"} validate={(s) => REPO_RE.test(s)} />
       {rejected.length > 0 && (
         <div role="alert" className="flex items-start gap-2 rounded-md border border-fail/40 bg-fail/[0.06] p-2.5 text-[11px] text-fail">
@@ -109,6 +151,47 @@ export function RepositoriesSettings() {
           </div>
         </div>
       )}
+      <RepoOwners />
+    </div>
+  );
+}
+
+const selectCls = "h-7 rounded-md border border-line bg-canvas px-2 text-xs text-ink focus:border-wall/60 focus:outline-none";
+
+/** Each repo's owning team, changed in place, with an "Unassigned" filter. */
+export function RepoOwners() {
+  const own = useRepoOwnership();
+  const [unassignedOnly, setUnassignedOnly] = useState(false);
+  const rows = useMemo(() => own.repos.map((repo) => ({ repo, owner: own.ownerOfRepo(repo) })), [own]);
+  if (!own.teams.length || !rows.length) return null;
+  const unassigned = rows.filter((r) => !r.owner).length;
+  const shown = unassignedOnly ? rows.filter((r) => !r.owner) : rows;
+  return (
+    <div className="rounded-md border border-line">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-xs">
+        <span className="font-semibold text-ink">Owning team</span>
+        {unassigned > 0 && <Pill tone="amber">{unassigned} {unassigned === 1 ? "repo has" : "repos have"} no team</Pill>}
+        <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11px] text-sub/80">
+          <input type="checkbox" checked={unassignedOnly} onChange={(e) => setUnassignedOnly(e.target.checked)} className="accent-wall" />
+          Unassigned
+        </label>
+      </div>
+      <ul className="max-h-80 divide-y divide-line/60 overflow-y-auto">
+        {shown.map(({ repo, owner }) => (
+          <li key={repo} className="flex items-center gap-2 px-3 py-1.5 text-xs">
+            <span className={cx("min-w-0 flex-1 truncate font-mono", !owner && "text-sub/70")}>{repo}</span>
+            <select value={owner?.id ?? ""} disabled={own.busy === repoKey(repo)} aria-label={`Team that owns ${repo}`}
+              onChange={(e) => void own.assign(repo, e.target.value || null)} className={selectCls}>
+              <option value="">No team</option>
+              {own.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </li>
+        ))}
+        {!shown.length && <li className="px-3 py-2 text-[11px] text-mute">Every repo has a team.</li>}
+      </ul>
+      <p className="border-t border-line px-3 py-1.5 text-[11px] text-sub/70">
+        A repo&apos;s team gets its PRs&apos; Slack posts and digest, ahead of the author&apos;s team.{!own.canApply && " Changes are proposed for an approver to accept."}
+      </p>
     </div>
   );
 }

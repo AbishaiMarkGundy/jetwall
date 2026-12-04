@@ -30,6 +30,8 @@ import { useToast } from "../ui/Toast";
 import { MemberIdentities } from "../slack/IdentityEditor";
 import { ListEditor } from "../ui/ListEditor";
 import { withBase } from "@/lib/basePath";
+import { useScopedRepos } from "@/hooks/useGitHubData";
+import { assignRepo, ownerOf, repoKey } from "@/lib/teamRepos";
 
 const input = "h-8 rounded-md border border-line bg-canvas/60 px-2.5 text-xs text-ink placeholder:text-mute focus:border-wall/60 focus:outline-none";
 const label = "mb-1.5 block text-[11px] font-semibold tracking-wider text-mute uppercase";
@@ -278,6 +280,21 @@ export function TeamsSettings() {
                 </div>
 
                 <div>
+                  <label className={label}>Repos</label>
+                  <TeamReposEditor
+                    team={t}
+                    teams={teams}
+                    shared={sharedTeams}
+                    onAdd={(repo) => {
+                      // Shared: part of this team's edit; saving moves it off its old team. Local: move now.
+                      if (sharedTeams) setTeam(t.id, (x) => ({ repos: [...x.repos.filter((r) => r !== repo), repo] }));
+                      else update((c) => ({ teams: assignRepo(c.teams, repo, t.id).teams }));
+                    }}
+                    onRemove={(repo) => setTeam(t.id, (x) => ({ repos: x.repos.filter((r) => r !== repo) }))}
+                  />
+                </div>
+
+                <div>
                   <label className={label}>Sprint cadence</label>
                   <div className="flex flex-wrap items-center gap-2">
                     <input type="number" min={1} max={60} value={t.sprint.lengthDays} aria-label="Sprint length in days"
@@ -454,6 +471,70 @@ export function TeamsSettings() {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+    </div>
+  );
+}
+
+/**
+ * A team's repos: remove, or add one from the instance's repo list. A repo another
+ * team owns moves here after a confirm (shared teams: when this edit is saved).
+ */
+function TeamReposEditor({ team, teams, shared, onAdd, onRemove }: { team: Team; teams: Team[]; shared: boolean; onAdd: (repo: string) => void; onRemove: (repo: string) => void }) {
+  const all = useScopedRepos();
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const others = teams.filter((x) => x.id !== team.id);
+  const known = new Map(all.map((r) => [repoKey(r), r]));
+  const listId = `team-repos-${team.id}`;
+  const add = () => {
+    const k = repoKey(draft);
+    if (!k) return;
+    if (!known.has(k)) {
+      setError(`${draft.trim()} isn't in the repo list. Add it in Settings → Repositories first.`);
+      return;
+    }
+    if (team.repos.includes(k)) {
+      setDraft("");
+      return;
+    }
+    const owner = ownerOf(others, k);
+    if (owner && !window.confirm(`${k} is owned by ${owner.name}. Move it to ${team.name}?`)) return;
+    onAdd(k);
+    setDraft("");
+    setError(null);
+  };
+  return (
+    <div className="space-y-2">
+      {team.repos.length ? (
+        <ul className="flex flex-wrap gap-1.5">
+          {team.repos.map((r) => {
+            const alsoOwner = shared ? ownerOf(others, r) : undefined;
+            return (
+              <li key={r} className="flex items-center gap-1 rounded-md border border-line bg-panel-2/60 py-0.5 pr-1 pl-2 font-mono text-[11px]">
+                {r}
+                {alsoOwner && <span className="font-sans text-clu">· moves from {alsoOwner.name} on save</span>}
+                <button type="button" onClick={() => onRemove(r)} className="rounded p-0.5 text-mute hover:text-fail" aria-label={`Remove ${r} from ${team.name}`}><X className="size-3" /></button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="text-[11px] text-mute">No repos yet: Slack posts and digests follow the members instead.</p>
+      )}
+      <div className="flex gap-2">
+        <input value={draft} list={listId} onChange={(e) => { setDraft(e.target.value); setError(null); }} placeholder="owner/repo"
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }}
+          aria-label={`Add a repo to ${team.name}`} className={cx(input, "flex-1 font-mono")} />
+        <datalist id={listId}>
+          {all.filter((r) => !team.repos.includes(repoKey(r))).map((r) => {
+            const owner = ownerOf(others, r);
+            return <option key={r} value={r}>{owner ? `owned by ${owner.name}` : "no team yet"}</option>;
+          })}
+        </datalist>
+        <Button type="button" disabled={!draft.trim()} onClick={add}><Plus className="size-3.5" /> Add repo</Button>
+      </div>
+      {error && <p className="text-[11px] text-fail">{error}</p>}
+      <p className="text-[11px] text-sub/70">PRs in these repos go to {team.name}&apos;s Slack, count in its digest and show in its team views. A repo belongs to one team.</p>
     </div>
   );
 }

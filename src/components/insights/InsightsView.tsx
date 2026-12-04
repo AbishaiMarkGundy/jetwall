@@ -1,5 +1,6 @@
 "use client";
 
+import { teamFilter } from "@/lib/teamRepos";
 import { Clock, GitMerge, Hourglass, Loader2, RefreshCw, Ruler, TrainFront, Trophy } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -149,9 +150,10 @@ export function InsightsView() {
   const report = useMemo(() => {
     if (!history.data || !range) return null;
     if (!team) return computeInsights(history.data.merged, range);
-    // Team view: PRs the team authored; leaderboard limited to team members.
+    // Team view: PRs in the team's repos or by its members; leaderboard limited to team members.
     const members = new Set(team.members.map((m) => m.toLowerCase()));
-    const r = computeInsights(history.data.merged.filter((p) => members.has(p.author.toLowerCase())), range);
+    const inTeam = teamFilter(team);
+    const r = computeInsights(history.data.merged.filter(inTeam), range);
     return { ...r, leaderboard: r.leaderboard.filter((row) => members.has(row.login.toLowerCase())) };
   }, [history.data, range, team]);
   // Refresh: resolve the range again (to = now). Same dates (a fixed range): ask again anyway.

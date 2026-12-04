@@ -208,6 +208,8 @@ export interface SharedReposPayload {
   backend: "kubernetes" | "file" | "none";
   /** Shared repos this user's token can see (canonical names). */
   repos: RepoSlug[];
+  /** Each visible repo with the team that owns it (null: no team yet). */
+  owners?: { repo: RepoSlug; ownerTeamId: string | null; ownerTeamName: string | null }[];
   /** Shared repos this user can't see. */
   hidden: number;
   /** Shared repos whose access couldn't be checked yet (e.g. rate limited). */

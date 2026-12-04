@@ -17,8 +17,17 @@ export interface Backend {
   kind: RegistryBackend;
   location: string;
   read(actor: Actor | null): Promise<{ teams: Team[]; proposals: TeamProposal[]; repos: string[]; audit: AuditEntry[] }>;
-  /** Any signed-in user may add shared repos. Returns the full list. */
-  addRepos(actor: Actor, repos: string[]): Promise<string[]>;
+  /**
+   * Any signed-in user may add shared repos. Approvers may give them to `teamId` in the
+   * same write; repos another team already owns are left there (`skipped`).
+   */
+  addRepos(actor: Actor, repos: string[], teamId?: string | null): Promise<{ repos: string[]; teams: Team[]; skipped: string[] }>;
+  /**
+   * Give one repo to a team (null: no team), taking it from its current owner in the
+   * same write. Approvers only. Throws TeamConflictError when either team's rev isn't
+   * the one in `baseRevs`.
+   */
+  assignRepo(actor: Actor, repo: string, teamId: string | null, baseRevs: Record<string, number>): Promise<Team[]>;
   /** Approvers only (JETWALL_ADMINS). Returns the full list. */
   removeRepos(actor: Actor, repos: string[]): Promise<string[]>;
   /** Throws TeamConflictError when an update/delete's baseRev isn't the team's current rev. */
@@ -135,6 +144,18 @@ export async function registryIdentities(): Promise<SlackIdentities["members"] |
     return (await b.readIdentities()).identities.members;
   } catch (err) {
     console.error("[jetwall] Slack identity read failed:", err);
+    return null;
+  }
+}
+
+/** Lowercase login → primary team id (for routing); null when there's no shared store. */
+export async function registryPrimaryTeams(): Promise<Record<string, string> | null> {
+  const b = registryBackend();
+  if (!b) return null;
+  try {
+    return (await b.readIdentities()).identities.primaryTeams;
+  } catch (err) {
+    console.error("[jetwall] primary team read failed:", err);
     return null;
   }
 }

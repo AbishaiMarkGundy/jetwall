@@ -153,6 +153,8 @@ export interface Team {
   wipLimits: Partial<Record<BoardColumnId, number>>;
   notify: TeamNotify;
   workflowMentions: WorkflowMentions;
+  /** Repos this team owns ("owner/name", lowercase). A repo belongs to at most one team. */
+  repos: string[];
   /** Shared teams: bumped on every write; updates must name the rev they started from. */
   rev?: number;
 }
@@ -181,6 +183,7 @@ export function newTeam(name: string, members: string[] = []): Team {
     wipLimits: { needs_review: 6, in_review: 6 },
     notify: { ...DEFAULT_NOTIFY },
     workflowMentions: "user-variable",
+    repos: [],
   };
 }
 
@@ -309,6 +312,7 @@ export function parseTeam(v: unknown, i = 0): Team | null {
       prioritized: bool(notify.prioritized, DEFAULT_NOTIFY.prioritized),
     },
     workflowMentions: o.workflowMentions === "text-only" ? "text-only" : "user-variable",
+    repos: teamRepos(o.repos),
     ...(Number.isInteger(o.rev) && (o.rev as number) > 0 ? { rev: o.rev as number } : {}),
   };
 }
@@ -384,6 +388,20 @@ export function redactConfig(c: WorkspaceConfig): WorkspaceConfig {
     slack: { ...c.slack, botToken: "", webhookUrl: "" },
     teams: c.teams.map((t) => ({ ...t, slackWebhookUrl: "" })),
   };
+}
+
+const TEAM_REPO_RE = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/;
+
+/** A team's repos: "owner/name", lowercase, de-duplicated. Older teams have none. */
+export function teamRepos(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const out = new Set<string>();
+  for (const r of v) {
+    const k = typeof r === "string" ? r.trim().toLowerCase() : "";
+    if (TEAM_REPO_RE.test(k)) out.add(k);
+    if (out.size >= 2000) break;
+  }
+  return [...out];
 }
 
 /** Which team (if any) a GitHub login belongs to. First match wins. */

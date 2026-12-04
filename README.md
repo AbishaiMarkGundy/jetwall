@@ -100,9 +100,9 @@ Median time to first review, median time to merge, merge queue wait, throughput,
 
 ### Slack
 - **Nudges.** Four types: Stale PR, Unaddressed Comments, Reviewer Follow-Up, and Merge Queue Blocker/Eviction.
-  - **Sending:** press `n` on any row to see a preview first. Delivery is a DM through a bot (users are resolved via `users.lookupByEmail`) or a post through a webhook. A nudge goes to the PR author's team first, like digests: one post to the team's webhook (mentioning every recipient), or bot DMs with the team's channel as the fallback; otherwise to your Slack delivery settings. A team's notification toggles apply. Workflow Builder webhooks get readable plain text (no Slack markup, links on their own lines) and, per recipient, a real @mention (see [Slack identities](#slack-identities-and-mentions)).
+  - **Sending:** press `n` on any row to see a preview first. Delivery is a DM through a bot (users are resolved via `users.lookupByEmail`) or a post through a webhook. A nudge goes to the PR's team first (see [Slack routing](#slack-routing)): one post to the team's webhook (mentioning every recipient), or bot DMs with the team's channel as the fallback; otherwise to your Slack delivery settings. The nudge dialog shows where it goes and why (*Goes to Platform because it owns acme/api*) before you send. That team's notification toggles apply. Workflow Builder webhooks get readable plain text (no Slack markup, links on their own lines) and, per recipient, a real @mention (see [Slack identities](#slack-identities-and-mentions)).
   - **Cooldowns:** manual nudges have a per-PR cooldown.
-- **Daily team digest.** A post to each team's channel covering sprint progress, needs-review (with @mentions and stale markers), blockers, ready-to-merge, and WIP-limit breaches. Preview it or post it from **Settings → Teams**.
+- **Daily team digest.** A post to each team's channel covering the team's own repos (or, for a team that owns none, its members' PRs), titled with that scope (*Platform (24 repos) · daily digest*): sprint progress, needs-review (with @mentions and stale markers), blockers, ready-to-merge, and WIP-limit breaches. Preview it or post it from **Settings → Teams**.
 - **Per-team preferences.** Each team can switch off individual nudge types, and can mirror queue blockers into its team channel.
 - **Scheduled runs.** `/api/cron/nudges` (hourly) and `/api/cron/digest` (daily). Both are stateless and authenticated with `CRON_SECRET`. Run them with the in-cluster CronJobs or with the included GitHub Actions.
 
@@ -135,7 +135,8 @@ Every page also works on a phone-sized screen.
 
 All configuration lives in your browser (`localStorage`) or in the server environment. There is no database. **Settings** covers:
 
-- **Repositories, repo groups, and teams.** Teams have members (importable from a GitHub team), a sprint cadence, WIP limits, a Slack channel or webhook, and notification toggles.
+- **Repositories, repo groups, and teams.** Teams have members (importable from a GitHub team), the repos they own, a sprint cadence, WIP limits, a Slack channel or webhook, and notification toggles.
+- **Repo ownership.** Each repo can belong to one team (Settings → Teams → *team* → Repos, or the owner column in Settings → Repositories). A team's views (Inbox, Board, Insights, Merge Queue) show PRs in its repos, plus PRs by or waiting on its members.
 - **Slack identities:** each person's Slack member ID, shared by everyone on the instance (Settings → Teams, or **My Slack ID** in the sidebar). The old browser-only map is read-only and can be imported.
 - **SLA timers and Slack delivery mode.**
 - **Export and import** as JSON. Secrets are never exported.
@@ -179,6 +180,16 @@ The same store holds the instance's **shared repo list**. Repos anyone adds in *
 - **Fetched once, for everyone.** PR data is cached per repo on the server, not per user, so 20 people watching the same 500 repos cost about as much GitHub API budget as one. Refreshes are incremental (one search per batch of repos, then details for only the PRs that changed), and a cold start is spread over a few minutes to stay under GitHub's per-minute limits. Merge history for Insights and the board is cached the same way: merged PRs never change, so a request searches only what isn't cached yet (usually just "merged since last time"), up to 20 repos per search and at most 20 searches a minute per token. Repos that don't fit come back on the next request, and the page says how many are still loading.
 - With `JETWALL_TEAM_STORE=none`, repos are saved in each browser, as before.
 
+#### Which team owns a repo
+A repo belongs to **at most one team**. That team gets its PRs' Slack posts, counts them in its digest, and shows them in its team views.
+
+- **When adding repos**, pick a team (it defaults to your primary team) or *No team yet*. One request adds the repo to the shared list and gives it to the team.
+- **Settings → Teams → *team* → Repos** lists the team's repos. Add one from the shared list; if another team owns it, jetwall asks *owned by Web, move it here?* and moves it when the team is saved.
+- **Settings → Repositories** shows each repo's team as a dropdown you can change in place, with an *Unassigned* filter and a count of repos with no team.
+- Giving a repo to a team takes it off its old team **in the same write**: both teams' revisions bump and History gets an entry for each (*repos (+1 −0)*, *repos (+0 −1)*). If either team changed since you loaded it, the move is refused. Only repos on the shared list (or the server's `JETWALL_CONFIG`) can be assigned, and removing a repo from the shared list takes it off its team.
+- Permissions are the same as other team edits: approvers save directly, and everyone else's change becomes a proposal. Removing a repo from the shared list is still approvers-only.
+- **Primary team.** Someone on several teams can pick a primary team (Settings → Teams → member row, stored with their Slack ID, same edit rules). It's used when no team owns the PR's repo.
+
 A ConfigMap (`JETWALL_CONFIG`) remains the place for **read-only defaults** (repos, sections, SLAs). Slack webhook URLs are never sent to browsers. The scheduled jobs and **Post digest now** read teams from the same store.
 
 ### Many users on one instance
@@ -196,6 +207,16 @@ When OAuth is configured, jetwall is multi-user out of the box:
 
 ### Slack
 Choose a mode under **Settings → Slack delivery**. The default is **Server env**, which uses `SLACK_BOT_TOKEN` (scopes `chat:write`, `users:read.email`) or `SLACK_WEBHOOK_URL`. Alternatively, use your own bot token or webhook. Teams can set their own channel or webhook for digests, queue-blocker mirrors and manual nudges. In production, sending with the server's credentials or a team's webhook requires a signed-in session.
+
+#### Slack routing
+Every post about a PR (manual and scheduled nudges, queue-blocker mirrors, *prioritized* posts) goes to one team, chosen in this order:
+
+1. The team that **owns the PR's repo**.
+2. The author's **primary team**, if they set one and are on it.
+3. The **author's team**: their only team, or, if they're on several, the first that has a Slack channel or webhook.
+4. Otherwise the **default** Slack settings (server or your own).
+
+That team's notification toggles decide whether the post is sent. The nudge API reports the choice as `route.rule`: `repo-owner`, `primary-team`, `author-team` or `default`. Scheduled nudges use the same routing; a queue-blocker mirror is skipped when the nudge already went to that team's webhook.
 
 #### Slack identities and mentions
 jetwall needs each person's Slack **member ID** to tag them. It is stored in the shared team store, keyed by GitHub login: one person, one ID, across all teams.

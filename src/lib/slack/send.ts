@@ -1,9 +1,10 @@
 import "server-only";
 import { WebClient } from "@slack/web-api";
-import { teamOf, type SlackMember, type SlackSettings, type Team, type WorkflowMentions } from "../config";
+import { type SlackMember, type SlackSettings, type Team, type WorkflowMentions } from "../config";
 import { teamWants, type Nudge, type TeamMessageKind } from "../nudges";
 import { plainMention, type ResolvedMember } from "../slackIdentity";
 import { buildNudgeMessage, buildNudgePlainText, type SlackMessage } from "./blocks";
+import { pickTeam, type RouteRule } from "../teamRepos";
 
 export interface SlackTarget {
   botToken: string | null;
@@ -24,31 +25,38 @@ export function isWorkflowWebhook(url: string): boolean {
 }
 
 /**
- * Where a manual nudge goes, like digests and queue-blocker mirrors: the PR author's
- * team first (its webhook, or its channel when there's a bot token), else `base`
- * (the server's or the user's own Slack settings). `skipped`: the team turned this
- * kind of nudge off. Holds webhook URLs: never send it to a browser (see describeRoute).
+ * Where a PR's Slack post goes (manual nudges, cron, queue-blocker mirrors, "prioritized"
+ * posts): the team pickTeam chooses (repo owner > author's primary team > author's
+ * team > none), through its webhook, or its channel when there's a bot token; else
+ * `base` (the server's or the user's own Slack settings). `skipped`: that team turned
+ * this kind of post off. `rule` says why that team. Holds webhook URLs: never send it
+ * to a browser (see describeRoute).
  */
 export type NudgeRoute =
-  | { kind: "team-webhook" | "team-channel"; team: Team; target: SlackTarget }
-  | { kind: "default"; team: Team | null; target: SlackTarget }
-  | { kind: "skipped"; team: Team };
+  | { kind: "team-webhook" | "team-channel"; team: Team; target: SlackTarget; rule: RouteRule }
+  | { kind: "default"; team: Team | null; target: SlackTarget; rule: RouteRule }
+  | { kind: "skipped"; team: Team; rule: RouteRule };
 
-export function routeNudge(nudge: { author: string; kind: TeamMessageKind }, teams: Team[] | null, base: SlackTarget): NudgeRoute {
-  const team = teams ? (teamOf(teams, nudge.author) ?? null) : null;
-  if (team && !teamWants(team, nudge.kind)) return { kind: "skipped", team };
+export function routeNudge(
+  nudge: { author: string; kind: TeamMessageKind; repo?: string | null },
+  teams: Team[] | null,
+  base: SlackTarget,
+  primaryTeams?: Record<string, string> | null,
+): NudgeRoute {
+  const { team, rule } = pickTeam(nudge, teams, primaryTeams);
+  if (team && !teamWants(team, nudge.kind)) return { kind: "skipped", team, rule };
   if (team && isValidWebhook(team.slackWebhookUrl)) {
-    return { kind: "team-webhook", team, target: { botToken: null, webhookUrl: team.slackWebhookUrl, fallbackChannel: null } };
+    return { kind: "team-webhook", team, rule, target: { botToken: null, webhookUrl: team.slackWebhookUrl, fallbackChannel: null } };
   }
   if (team?.slackChannel && base.botToken) {
-    return { kind: "team-channel", team, target: { botToken: base.botToken, webhookUrl: null, fallbackChannel: team.slackChannel } };
+    return { kind: "team-channel", team, rule, target: { botToken: base.botToken, webhookUrl: null, fallbackChannel: team.slackChannel } };
   }
-  return { kind: "default", team, target: base };
+  return { kind: "default", team, rule, target: base };
 }
 
-/** What the browser may know about a route: the kind and team name, never a URL or token. */
-export function describeRoute(r: NudgeRoute): { kind: NudgeRoute["kind"]; team: string | null; channel: string | null } {
-  return { kind: r.kind, team: r.team?.name ?? null, channel: r.kind === "team-channel" ? r.team.slackChannel : null };
+/** What the browser may know about a route: the kind, team name and why, never a URL or token. */
+export function describeRoute(r: NudgeRoute): { kind: NudgeRoute["kind"]; team: string | null; channel: string | null; rule: RouteRule } {
+  return { kind: r.kind, team: r.team?.name ?? null, channel: r.kind === "team-channel" ? r.team.slackChannel : null, rule: r.rule };
 }
 
 /** Server env wins in "server" mode; otherwise the user's own (localStorage) settings. */

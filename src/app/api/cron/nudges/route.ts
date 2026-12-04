@@ -7,13 +7,13 @@
 // Config precedence: request body `config` > JETWALL_CONFIG > JETWALL_REPOS.
 // Dedup works without storage: see dueNudges() in lib/nudges.ts. Teams can
 // switch individual nudge kinds off and mirror queue blockers to their channel.
-import { teamOf } from "@/lib/config";
 import { createGitHubClient, fetchScopedPullRequests, parseRepos } from "@/lib/github/fetchers";
 import { applyTeamPreferences, dueNudges } from "@/lib/nudges";
 import { buildNudgeMessage } from "@/lib/slack/blocks";
 import { cronAuthorized, resolveGitHubToken, serverGitHubToken } from "@/lib/server/token";
 import { cronWorkspace } from "@/lib/server/workspace";
-import { deliverNudge, memberIdFor, postChannelMessage, resolveSlackTarget, type Delivery } from "@/lib/slack/send";
+import { deliverNudge, describeRoute, memberIdFor, postChannelMessage, resolveSlackTarget, routeNudge, type Delivery } from "@/lib/slack/send";
+import { registryPrimaryTeams } from "@/lib/server/registry";
 import { deliveryMembers } from "@/lib/server/slackMembers";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
@@ -42,16 +42,21 @@ async function handle(req: Request) {
   const repeatEveryHours = Number(body?.repeatEveryHours ?? process.env.JETWALL_REPEAT_HOURS ?? 24) || 24;
 
   const { pulls, errors } = await fetchScopedPullRequests(createGitHubClient(token), repos);
-  const due = applyTeamPreferences(dueNudges(pulls, config.sla, { windowMinutes, repeatEveryHours }), config.teams);
+  const primaryTeams = await registryPrimaryTeams();
+  const due = applyTeamPreferences(dueNudges(pulls, config.sla, { windowMinutes, repeatEveryHours }), config.teams, primaryTeams);
   const target = resolveSlackTarget(null); // cron always uses server-side Slack credentials
   const appUrl = process.env.JETWALL_APP_URL || url.origin;
   const members = await deliveryMembers(config.slackMembers);
 
   const results = await Promise.all(
     due.map(async (n) => {
-      const r = await deliverNudge(n, members, target, { dryRun, appUrl });
-      // Mirror merge-queue blockers into the author's team channel.
-      const team = n.kind === "QUEUE_BLOCKER" ? teamOf(config.teams, n.author) : undefined;
+      // Same routing as manual nudges: the repo's team, else the author's, else the server default.
+      const route = routeNudge(n, config.teams, target, primaryTeams);
+      if (route.kind === "skipped") return { nudge: n, deliveries: [], preview: undefined, mirror: null, route: describeRoute(route) };
+      const workflowMentions = route.kind === "team-webhook" ? route.team.workflowMentions : undefined;
+      const r = await deliverNudge(n, members, route.target, { dryRun, appUrl, workflowMentions });
+      // Mirror merge-queue blockers into the team's channel, unless the nudge already went there.
+      const team = n.kind === "QUEUE_BLOCKER" && route.kind !== "team-webhook" ? route.team : null;
       let mirror: Delivery | null = null;
       if (team?.notify.mirrorBlockersToChannel && (team.slackChannel || team.slackWebhookUrl)) {
         mirror = dryRun
@@ -62,7 +67,7 @@ async function handle(req: Request) {
               { user: team.workflowMentions === "user-variable" ? memberIdFor(members, n.author) : null },
             );
       }
-      return { ...r, mirror };
+      return { ...r, mirror, route: describeRoute(route) };
     }),
   );
 
@@ -80,6 +85,7 @@ async function handle(req: Request) {
       recipients: r.nudge.recipients,
       teams: r.nudge.teams,
       reason: r.nudge.reason,
+      route: r.route,
       deliveries: r.mirror ? [...r.deliveries, r.mirror] : r.deliveries,
       ...(dryRun ? { preview: r.preview } : {}),
     })),
