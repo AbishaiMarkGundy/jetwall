@@ -1,7 +1,7 @@
 "use client";
 
 import * as RTooltip from "@radix-ui/react-tooltip";
-import { CircleCheck, CircleDashed, CircleX, Loader } from "lucide-react";
+import { Check, X } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { cx } from "@/lib/format";
 import type { CiState } from "@/lib/types";
@@ -44,22 +44,27 @@ export function Tip({ label, children, side = "top" }: { label: ReactNode; child
   );
 }
 
-const CI_META: Record<string, { icon: typeof CircleCheck; cls: string; label: string }> = {
-  SUCCESS: { icon: CircleCheck, cls: "text-iso", label: "CI passing" },
-  FAILURE: { icon: CircleX, cls: "text-fail", label: "CI failing" },
-  ERROR: { icon: CircleX, cls: "text-fail", label: "CI errored" },
-  PENDING: { icon: Loader, cls: "text-clu animate-spin [animation-duration:2.5s]", label: "CI running" },
-  EXPECTED: { icon: Loader, cls: "text-clu", label: "CI expected" },
-  NONE: { icon: CircleDashed, cls: "text-mute", label: "No checks" },
+// Small solid badges: thin outline circles turn scratchy at 12-14px.
+type CiMeta = { kind: "glyph"; icon: typeof Check; tone: string; label: string } | { kind: "dot"; tone: string; pulse?: boolean; label: string };
+const CI_META: Record<string, CiMeta> = {
+  SUCCESS: { kind: "glyph", icon: Check, tone: "bg-iso/20 text-iso", label: "CI passing" },
+  FAILURE: { kind: "glyph", icon: X, tone: "bg-fail/20 text-fail", label: "CI failing" },
+  ERROR: { kind: "glyph", icon: X, tone: "bg-fail/20 text-fail", label: "CI errored" },
+  PENDING: { kind: "dot", tone: "bg-clu", pulse: true, label: "CI running" },
+  EXPECTED: { kind: "dot", tone: "bg-clu/70", label: "CI expected" },
+  NONE: { kind: "dot", tone: "bg-mute/40", label: "No checks" },
 };
 
 export function CiIcon({ state, className }: { state: CiState; className?: string }) {
   const m = CI_META[state ?? "NONE"];
-  const Icon = m.icon;
   return (
     <Tip label={m.label}>
-      <span className="inline-flex" aria-label={m.label}>
-        <Icon className={cx("size-3.5", m.cls, className)} />
+      <span className={cx("inline-flex size-3.5 shrink-0 items-center justify-center rounded-full", m.kind === "glyph" && m.tone, className)} aria-label={m.label} role="img">
+        {m.kind === "glyph" ? (
+          <m.icon className="size-[72%]" strokeWidth={3.25} aria-hidden />
+        ) : (
+          <span className={cx("size-[45%] rounded-full", m.tone, m.pulse && "animate-pulse")} aria-hidden />
+        )}
       </span>
     </Tip>
   );
