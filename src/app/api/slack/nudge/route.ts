@@ -1,6 +1,6 @@
 import { LOGIN_RE, parseConfig } from "@/lib/config";
 import type { Nudge, NudgeKind } from "@/lib/nudges";
-import { registryTeams } from "@/lib/server/registry";
+import { registryPrimaryTeams, registryTeams } from "@/lib/server/registry";
 import { deliveryMembers } from "@/lib/server/slackMembers";
 import { resolveGitHubToken } from "@/lib/server/token";
 import { deliverNudge, describeRoute, resolveSlackTarget, routeNudge } from "@/lib/slack/send";
@@ -62,7 +62,8 @@ export async function POST(req: Request) {
   // Like digests and queue-blocker mirrors: the PR author's team (from the shared
   // registry, which holds its webhook server-side) first, else the server's or the
   // user's own Slack settings.
-  const route = routeNudge(nudge, await registryTeams(), resolveSlackTarget(config.slack));
+  const [teams, primaryTeams] = await Promise.all([registryTeams(), registryPrimaryTeams()]);
+  const route = routeNudge(nudge, teams, resolveSlackTarget(config.slack), primaryTeams);
   if (route.kind === "skipped") {
     return Response.json({ dryRun, nudge, skipped: true, route: describeRoute(route), deliveries: [], reason: `${route.team.name} has this kind of nudge turned off` });
   }

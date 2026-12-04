@@ -1,5 +1,6 @@
 "use client";
 
+import { teamFilter } from "@/lib/teamRepos";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowDown, ArrowUp, BellRing, ExternalLink, GitMerge, History, ListOrdered, RefreshCw, Rocket, Star, TrainFront, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -75,8 +76,8 @@ export function QueueView() {
     return rankPulls((pulls.data?.pulls ?? []).filter((p) => inScope.has(p.repo)), items);
   }, [pulls.data, items, visibleRepos]);
   const rows = useMemo(() => {
-    const members = team ? new Set(team.members.map((m) => m.toLowerCase())) : null;
-    return ranked.filter((r) => (!chips.size || chips.has(r.pr.repo)) && (!members || members.has(r.pr.author.login.toLowerCase())));
+    const inTeam = team ? teamFilter(team) : null;
+    return ranked.filter((r) => (!chips.size || chips.has(r.pr.repo)) && (!inTeam || inTeam(r.pr)));
   }, [ranked, chips, team]);
   const chipRepos = useMemo(() => visibleRepos.filter((r) => ranked.some((x) => x.pr.repo === r)), [visibleRepos, ranked]);
 

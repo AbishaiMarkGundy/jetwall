@@ -35,12 +35,13 @@ export const DEMO_TEAM = ["mira", "dex", "noor", "kai", "rhea", "omar", "lena"];
 /** Two demo teams so team inboxes, sprint boards and digests have data. */
 export const DEMO_TEAMS: Team[] = [
   {
-    ...newTeam("Platform", ["you", "mira", "dex", "noor"]),
+    ...newTeam("Platform", ["you", "mira", "dex", "noor", "rhea"]),
     id: "demo-platform",
     githubTeam: "gridworks/platform",
     slackChannel: "#platform-eng",
     sprint: { lengthDays: 14, anchor: "2026-01-05", namePrefix: "Platform" },
     wipLimits: { needs_review: 3, in_review: 4, approved: 3 },
+    repos: ["gridworks/api", "gridworks/infra"],
   },
   {
     ...newTeam("Web", ["kai", "rhea", "omar", "lena"]),
@@ -48,6 +49,7 @@ export const DEMO_TEAMS: Team[] = [
     slackChannel: "#web-team",
     sprint: { lengthDays: 10, anchor: "2026-01-12", namePrefix: "Web" },
     wipLimits: { needs_review: 4, in_review: 3 },
+    repos: ["gridworks/web"],
   },
   {
     // A grouping, not a real team: everyone who authored a PR in the snapshot.
@@ -489,6 +491,8 @@ function seedIdentities(now = Date.now()): SlackIdentities {
   return {
     rev: ids.length,
     members: Object.fromEntries(ids.map(([login, slackId, handle]) => [login, { slackId, handle, updatedBy: login, updatedAt: at }])),
+    // rhea is on Platform and Web: her PRs in repos no team owns go to Web.
+    primaryTeams: { rhea: "demo-web" },
     audit: ids.map(([login]) => ({ at, by: login, login, field: "slackId (set)" })),
   };
 }
@@ -497,6 +501,7 @@ const identityStore = () => (identities ??= seedIdentities());
 const sampleTeams = () => DEMO_TEAMS.filter((t) => t.id !== "demo-open-source");
 const identityPayload = (s: SlackIdentities): SlackIdentitiesPayload => ({
   identities: Object.fromEntries(Object.entries(s.members).map(([k, v]) => [k, { slackId: v.slackId, ...(v.handle ? { handle: v.handle } : {}), updatedAt: v.updatedAt, updatedBy: v.updatedBy }])),
+  primaryTeams: s.primaryTeams,
   rev: s.rev,
   login: DEMO_VIEWER.login,
   canEdit: { approver: true, logins: [...teammatesOf(DEMO_VIEWER.login, sampleTeams())] },

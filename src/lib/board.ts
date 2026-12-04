@@ -2,6 +2,7 @@
 // from live PR state, so the board can never drift from GitHub. Moving a card
 // performs the matching GitHub mutation (ready for review, back to draft,
 // enqueue / merge); moves without a GitHub equivalent are refused.
+import { teamFilter, type ScopedPull } from "./teamRepos";
 import type { BoardColumnId, Team } from "./config";
 import { sizeBucket, type SizeBucket } from "./analytics";
 import type { Sprint } from "./sprint";
@@ -179,17 +180,18 @@ export interface BuildBoardInput {
   now: number;
   swimlane: Swimlane;
   quick: { mineOnly?: string | null; blockedOnly?: boolean; search?: string };
+  /** Which PRs belong on this board. Default: the team filter (its repos, members and their reviews). */
+  scope?: (p: ScopedPull) => boolean;
 }
 
 export function buildBoard(input: BuildBoardInput): BoardModel {
   const { open, merged, sprint, team, staleAfterHours, now, swimlane, quick } = input;
-  const members = team?.members.length ? new Set(team.members.map(lc)) : null;
-  const inTeam = (login: string) => !members || members.has(lc(login));
+  const inTeam = input.scope ?? teamFilter(team);
 
   const cards = [
-    ...open.filter((p) => !p.mergedAt && inTeam(p.author.login)).map((p) => toCard(p, sprint, staleAfterHours, now)),
+    ...open.filter((p) => !p.mergedAt && inTeam(p)).map((p) => toCard(p, sprint, staleAfterHours, now)),
     ...merged
-      .filter((m) => inTeam(m.author) && Date.parse(m.mergedAt) >= sprint.start && Date.parse(m.mergedAt) < sprint.end)
+      .filter((m) => inTeam(m) && Date.parse(m.mergedAt) >= sprint.start && Date.parse(m.mergedAt) < sprint.end)
       .map((m) => mergedToCard(m, sprint)),
   ].filter((c) => {
     if (quick.mineOnly && lc(c.author) !== lc(quick.mineOnly)) return false;

@@ -5,7 +5,8 @@ import type { Nudge } from "../nudges";
 // The shared team registry (server-side, unredacted webhooks), swapped per test.
 let registry: Team[] | null = null;
 let shared: Record<string, { slackId: string; handle?: string }> | null = null;
-vi.mock("@/lib/server/registry", () => ({ registryTeams: async () => registry, registryIdentities: async () => shared, registryRepos: async () => null }));
+vi.mock("@/lib/server/registry", () => ({ registryTeams: async () => registry, registryIdentities: async () => shared, registryRepos: async () => null, registryPrimaryTeams: async () => primary }));
+let primary: Record<string, string> | null = null;
 
 const { POST } = await import("../../app/api/slack/nudge/route");
 
@@ -41,6 +42,7 @@ beforeEach(() => {
   });
   registry = [team("Team A", ["alice"], { slackWebhookUrl: A_HOOK }), team("Team B", ["bob"], { slackWebhookUrl: B_HOOK })];
   shared = null;
+  primary = null;
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -63,7 +65,7 @@ describe("manual nudges route to the author's team", () => {
     expect(posts.map((p) => p.url)).toEqual([A_HOOK]);
     expect(String(posts[0].body.text)).toContain("@rev-one <@U222>");
     expect(posts[0].body.blocks).toBeDefined();
-    expect(json.route).toEqual({ kind: "team-webhook", team: "Team A", channel: null });
+    expect(json.route).toEqual({ kind: "team-webhook", team: "Team A", channel: null, rule: "author-team" });
   });
 
   it("an author in another team posts to that team's webhook", async () => {
@@ -74,7 +76,7 @@ describe("manual nudges route to the author's team", () => {
   it("an author in no team uses the server or user Slack settings", async () => {
     const { json } = await send(nudge("carol"));
     expect(posts.map((p) => p.url)).toEqual([USER_HOOK]);
-    expect(json.route).toEqual({ kind: "default", team: null, channel: null });
+    expect(json.route).toEqual({ kind: "default", team: null, channel: null, rule: "default" });
   });
 
   it("with no shared registry, falls back to the server or user settings", async () => {
@@ -109,7 +111,7 @@ describe("manual nudges route to the author's team", () => {
     process.env.SLACK_BOT_TOKEN = "xoxb-test";
     try {
       const { json } = await send(nudge("alice"), { slack: { mode: "server" }, dryRun: true });
-      expect(json.route).toEqual({ kind: "team-channel", team: "Team A", channel: "#team-a" });
+      expect(json.route).toEqual({ kind: "team-channel", team: "Team A", channel: "#team-a", rule: "author-team" });
       // rev-two has a Slack ID: DM. rev-one doesn't: the team channel.
       expect(json.deliveries.map((d: { via: string }) => d.via)).toEqual(["channel", "dm"]);
     } finally {

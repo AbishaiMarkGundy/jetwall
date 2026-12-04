@@ -120,8 +120,8 @@ describe("shared repo list", () => {
     const backend = docBackend(fileStorage(dir));
     await backend.apply(admin, { kind: "create", teamId: "t1", team: team("t1", ["a"]), note: "" });
     const alice = { login: "alice", token: null };
-    expect(await backend.addRepos(alice, ["acme/api", "acme/web"])).toEqual(["acme/api", "acme/web"]);
-    expect(await backend.addRepos({ login: "bob", token: null }, ["ACME/api", "acme/infra", "not a repo"])).toEqual(["acme/api", "acme/web", "acme/infra"]);
+    expect((await backend.addRepos(alice, ["acme/api", "acme/web"])).repos).toEqual(["acme/api", "acme/web"]);
+    expect((await backend.addRepos({ login: "bob", token: null }, ["ACME/api", "acme/infra", "not a repo"])).repos).toEqual(["acme/api", "acme/web", "acme/infra"]);
     await expect(backend.removeRepos(alice, ["acme/web"])).rejects.toThrow(/Only admins/);
     expect(await backend.removeRepos(admin, ["ACME/WEB"])).toEqual(["acme/api", "acme/infra"]);
     const read = await backend.read(null);
@@ -136,7 +136,7 @@ describe("shared repo list", () => {
     const backend = docBackend(kubernetesStorage({ namespace: "jw", name: "jetwall-teams", request: kube.request }));
     await backend.apply(admin, { kind: "create", teamId: "t1", team: team("t1"), note: "" });
     expect((await backend.read(null)).repos).toEqual([]);
-    expect(await backend.addRepos({ login: "carol", token: null }, ["acme/api"])).toEqual(["acme/api"]);
+    expect((await backend.addRepos({ login: "carol", token: null }, ["acme/api"])).repos).toEqual(["acme/api"]);
     expect((await backend.read(null)).teams).toHaveLength(1);
   });
 });

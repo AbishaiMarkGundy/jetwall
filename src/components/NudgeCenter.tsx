@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { BellRing, Copy, Send, X } from "lucide-react";
+import { BellRing, Copy, Send, Users, X } from "lucide-react";
 import { createContext, Fragment, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
@@ -9,7 +9,8 @@ import { useIdentityLookup, useSlackIdentities } from "@/hooks/useSlackIdentitie
 import { IdentityRow } from "./slack/IdentityEditor";
 import { cx, hoursLabel } from "@/lib/format";
 import { NUDGE_LABEL, nudgeKey, teamWants, type Nudge } from "@/lib/nudges";
-import { teamOf, type SlackSettings, type Team } from "@/lib/config";
+import type { SlackSettings, Team } from "@/lib/config";
+import { explainRoute, pickTeam } from "@/lib/teamRepos";
 import { buildNudgeMessage } from "@/lib/slack/blocks";
 import { Avatar, Button, Kbd, Pill } from "./ui/primitives";
 import { useToast } from "./ui/Toast";
@@ -17,13 +18,12 @@ import { withBase } from "@/lib/basePath";
 import { DEMO_ONLY } from "@/lib/demoOnly";
 
 /**
- * Where the server will send a nudge, as far as the browser can tell: the author's
- * team's channel when the shared team has a webhook (the browser only sees that one
- * is set, never the URL), else the user's Slack settings.
+ * Where the server will send a nudge, as far as the browser can tell: the PR's team
+ * (see pickTeam) when it has a webhook (the browser only sees that one is set, never
+ * the URL), else the user's Slack settings.
  */
-function destinationLabel(nudge: Nudge, teams: Team[], slack: SlackSettings, demo: boolean): string {
+function destinationLabel(nudge: Nudge, team: Team | null, slack: SlackSettings, demo: boolean): string {
   if (demo) return "Demo mode: nothing will be sent";
-  const team = teamOf(teams, nudge.author);
   if (team && !teamWants(team, nudge.kind)) return `${team.name} has this nudge turned off`;
   if (team?.slackWebhookUrl) return `Posts to ${team.name}'s Slack channel`;
   if (slack.mode === "server") return team?.slackChannel ? `Server Slack bot: DMs, else ${team.slackChannel}` : "Using the server's Slack credentials";
@@ -173,7 +173,10 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
   }, [nudge, sending, config, toast, recordNudge, key]);
   const identities = useSlackIdentities();
   const canAdd = !!identities.data && identities.data.backend !== "none";
-  const destination = nudge ? destinationLabel(nudge, teams, config.slack, config.demoMode) : "";
+  const primaryTeams = identities.data?.primaryTeams;
+  const choice = useMemo(() => (nudge ? pickTeam(nudge, teams, primaryTeams) : null), [nudge, teams, primaryTeams]);
+  const destination = nudge && choice ? destinationLabel(nudge, choice.team, config.slack, config.demoMode) : "";
+  const why = nudge && choice ? explainRoute(choice, nudge) : "";
 
   useHotkeys({ "mod+enter": () => void send() }, !!nudge);
 
@@ -204,6 +207,11 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
                 </div>
                 <div className="space-y-3 p-4">
                   <Dialog.Description className="text-xs text-sub/80">{nudge.reason}</Dialog.Description>
+                  {why && (
+                    <p data-route={choice?.rule} className="flex items-center gap-1.5 text-[11px] text-sub/80">
+                      <Users className="size-3.5 text-mute" /> {why}
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[11px] uppercase tracking-wider text-mute">To</span>
                     {nudge.recipients.map((r) => {

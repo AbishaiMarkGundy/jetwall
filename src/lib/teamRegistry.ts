@@ -53,7 +53,11 @@ export function applyProposal(teams: Team[], p: Pick<TeamProposal, "kind" | "tea
 
 /** What changed, for proposal review. */
 export function describeChange(before: Team | undefined, after: Team, kind: ProposalKind): string[] {
-  if (kind === "create") return [`New team with ${after.members.length} member(s): ${after.members.join(", ") || "none"}`];
+  if (kind === "create") {
+    const out = [`New team with ${after.members.length} member(s): ${after.members.join(", ") || "none"}`];
+    if (after.repos.length) out.push(`Own ${after.repos.join(", ")}`);
+    return out;
+  }
   if (kind === "delete") return [`Remove team ${after.name}`];
   if (!before) return ["Team no longer exists"];
   const out: string[] = [];
@@ -67,6 +71,10 @@ export function describeChange(before: Team | undefined, after: Team, kind: Prop
   if (JSON.stringify(before.wipLimits) !== JSON.stringify(after.wipLimits)) out.push("WIP limits changed");
   if (before.slackChannel !== after.slackChannel) out.push(`Slack channel → ${after.slackChannel || "none"}`);
   if (JSON.stringify(before.notify) !== JSON.stringify(after.notify)) out.push("Notification settings changed");
+  const repoAdds = after.repos.filter((r) => !before.repos.includes(r));
+  const repoDrops = before.repos.filter((r) => !after.repos.includes(r));
+  if (repoAdds.length) out.push(`Own ${repoAdds.join(", ")}`);
+  if (repoDrops.length) out.push(`Stop owning ${repoDrops.join(", ")}`);
   if (before.workflowMentions !== after.workflowMentions) out.push(`Workflow mentions → ${after.workflowMentions === "text-only" ? "text only" : "user variable"}`);
   return out.length ? out : ["No visible changes"];
 }
@@ -78,7 +86,7 @@ export function describeChange(before: Team | undefined, after: Team, kind: Prop
 // members, webhook or sprint.
 
 /** Team fields a patch may change. The webhook is separate: it can be set, or removed explicitly. */
-export const PATCH_FIELDS = ["name", "members", "githubTeam", "slackChannel", "sprint", "wipLimits", "notify", "workflowMentions"] as const;
+export const PATCH_FIELDS = ["name", "members", "githubTeam", "slackChannel", "sprint", "wipLimits", "notify", "workflowMentions", "repos"] as const;
 export type PatchField = (typeof PATCH_FIELDS)[number];
 
 export type TeamPatch = Partial<Pick<Team, PatchField>> & {

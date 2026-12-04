@@ -127,7 +127,7 @@ describe("POST /api/slack/identities", () => {
     delete before.slackIdentities;
     before.priorities = { rev: 2, items: [], recent: [], audit: [] };
     await writeFile(path.join(dir, "teams.json"), JSON.stringify(before));
-    expect((await registryBackend()!.readIdentities()).identities).toEqual({ rev: 0, members: {}, audit: [] });
+    expect((await registryBackend()!.readIdentities()).identities).toEqual({ rev: 0, members: {}, primaryTeams: {}, audit: [] });
     expect((await set("alice", "U0ALICE01")).status).toBe(200);
     const after = await file();
     for (const k of ["teams", "repos", "proposals", "audit", "priorities"]) expect(after[k], k).toEqual(before[k]);

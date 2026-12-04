@@ -144,6 +144,48 @@ export function IdentityRow({ login, compact = false, autoFocus = false, onSaved
   );
 }
 
+/**
+ * For someone on several teams: which one gets their PRs' Slack posts when no team
+ * owns the repo. Stored with their Slack identity (same edit rules). Hidden otherwise.
+ */
+export function PrimaryTeamSelect({ login }: { login: string }) {
+  const ids = useSlackIdentities();
+  const change = useSlackIdentityChange();
+  const { teams } = useWorkspaceConfig();
+  const toast = useToast();
+  const l = login.toLowerCase();
+  const mine = teams.filter((t) => t.id !== "demo-open-source" && t.members.some((m) => m.toLowerCase() === l));
+  if (mine.length < 2 || !ids.data || ids.data.backend === "none") return null;
+  const current = ids.data.primaryTeams?.[l] ?? "";
+  const editable = canEditLogin(ids.data, login);
+  return (
+    <label className="flex flex-wrap items-center gap-2 pb-1.5 text-[11px] text-sub/80 sm:pl-[168px]">
+      Primary team
+      <select
+        value={current}
+        disabled={!editable || change.isPending}
+        aria-label={`${login}'s primary team`}
+        onChange={(e) =>
+          change.mutate(
+            { login, primaryTeamId: e.target.value || null, baseRev: ids.data!.rev },
+            {
+              onSuccess: () => toast({ tone: "ok", title: e.target.value ? `${login}'s primary team: ${mine.find((t) => t.id === e.target.value)?.name}` : `${login} has no primary team` }),
+              onError: (err) => toast({ tone: "warn", title: "Couldn't save the primary team", body: err.message }),
+            },
+          )
+        }
+        className={cx(input, "w-auto font-sans")}
+      >
+        <option value="">First team with a Slack destination</option>
+        {mine.map((t) => (
+          <option key={t.id} value={t.id}>{t.name}</option>
+        ))}
+      </select>
+      <span className="text-mute">On {mine.length} teams: used when no team owns the PR&apos;s repo.</span>
+    </label>
+  );
+}
+
 /** "3 of 9 members have no Slack ID, so they won't be tagged." plus a row per member. */
 export function MemberIdentities({ members }: { members: string[] }) {
   const ids = useSlackIdentities();
@@ -161,7 +203,10 @@ export function MemberIdentities({ members }: { members: string[] }) {
       )}
       <div className="divide-y divide-line/50">
         {members.map((m) => (
-          <IdentityRow key={m} login={m} />
+          <div key={m}>
+            <IdentityRow login={m} />
+            <PrimaryTeamSelect login={m} />
+          </div>
         ))}
       </div>
       <p className="mt-1 text-[11px] text-mute">{MEMBER_ID_HELP}. One ID per person, shared by all their teams.</p>

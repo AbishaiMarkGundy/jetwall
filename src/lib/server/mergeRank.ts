@@ -4,7 +4,7 @@ import { bumpMessage, type PriorityItem } from "@/lib/mergeRank";
 import type { SlackMessage } from "@/lib/slack/blocks";
 import { memberIdFor, postChannelMessage, resolveSlackTarget, routeNudge } from "@/lib/slack/send";
 import { deliveryMembers } from "./slackMembers";
-import { registryTeams } from "./registry";
+import { registryPrimaryTeams, registryTeams } from "./registry";
 
 /** PR states from GitHub, with the caller's token (only on writes: reads never call GitHub). */
 export function lookupPulls(token: string, ids: readonly string[]): Promise<PullStatus[]> {
@@ -17,7 +17,8 @@ export function lookupPulls(token: string, ids: readonly string[]): Promise<Pull
  * else its channel through the bot. Plain text: Slack workflows don't render markdown.
  */
 export async function notifyBump(item: PriorityItem, rank: number): Promise<void> {
-  const route = routeNudge({ author: item.author, kind: "PRIORITIZED" }, await registryTeams(), resolveSlackTarget(null));
+  const [teams, primaryTeams] = await Promise.all([registryTeams(), registryPrimaryTeams()]);
+  const route = routeNudge({ author: item.author, repo: item.repo, kind: "PRIORITIZED" }, teams, resolveSlackTarget(null), primaryTeams);
   if (route.kind === "skipped" || !route.team) return;
   const text = bumpMessage(item.by, item, rank, item.reason);
   const t = route.target;

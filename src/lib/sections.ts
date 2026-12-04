@@ -13,6 +13,8 @@ export interface Perspective {
   isTeam: boolean;
   logins: Set<string>; // lowercase
   teams: Set<string>; // lowercase "org/slug"
+  /** A team's own repos (lowercase): their PRs count as the team's. Empty for "me". */
+  repos: Set<string>;
 }
 
 export function viewerPerspective(viewer: Viewer): Perspective {
@@ -22,6 +24,7 @@ export function viewerPerspective(viewer: Viewer): Perspective {
     isTeam: false,
     logins: new Set([viewer.login.toLowerCase()]),
     teams: new Set(viewer.teams.map((t) => t.toLowerCase())),
+    repos: new Set(),
   };
 }
 
@@ -32,6 +35,7 @@ export function teamPerspective(team: Team): Perspective {
     isTeam: true,
     logins: new Set(team.members.map((m) => m.toLowerCase())),
     teams: new Set(team.githubTeam ? [team.githubTeam.toLowerCase()] : []),
+    repos: new Set(team.repos),
   };
 }
 
@@ -47,8 +51,9 @@ export function sectionLabel(name: string, p: Perspective): string {
 const lc = (s: string) => s.toLowerCase();
 const inP = (p: Perspective, login: string) => p.logins.has(lc(login));
 
+/** Authored by someone in the perspective, or (for a team) a PR in one of its repos. */
 export function isAuthoredBy(pr: PullRequest, p: Perspective) {
-  return inP(p, pr.author.login);
+  return inP(p, pr.author.login) || p.repos.has(lc(pr.repo));
 }
 
 /** Review requested from someone in the perspective who hasn't reviewed the head commit. */
