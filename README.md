@@ -35,7 +35,7 @@ All versions are on the [Releases](https://github.com/AbishaiMarkGundy/jetwall/r
 
 Requires Node.js 20+ (22 recommended). Open http://localhost:3000.
 
-jetwall starts in **Demo Mode**: two teams, three repos, a 4-PR merge train, a blocked queue, an active sprint, and 30 days of history. You don't need any tokens. `npm run setup` creates `.env.local` with a generated `JETWALL_AUTH_SECRET` and works on every OS. `npm run local` runs a production build locally.
+jetwall starts in **Demo Mode**: two sample teams and three sample repos with a 4-PR merge train, a blocked queue, an active sprint, and 30 days of history, plus a read-only snapshot of real open and merged PRs from eight well-known open-source repos (React, Next.js, VS Code, Rust, CPython, Node.js, Kubernetes, Terraform). Pick **Open source (public PRs)** under *Viewing as* to see them. The snapshot is static data in the app: nothing is fetched from or sent to those repos, and timestamps are shifted so it always reads as current. Refresh it with `GITHUB_TOKEN=$(gh auth token) npx -y tsx scripts/demo-snapshot.ts`. You don't need any tokens. `npm run setup` creates `.env.local` with a generated `JETWALL_AUTH_SECRET` and works on every OS. `npm run local` runs a production build locally.
 
 ## What's inside
 
@@ -242,6 +242,7 @@ src/
   lib/digest.ts               daily team digest (Block Kit)
   lib/triage.ts · nudges.ts · analytics.ts · slack/   classifier, nudges, insights, delivery
   lib/demo.ts                 Demo Mode fixtures + in-memory store
+  lib/demo-snapshot/          Read-only snapshot of real public PRs for Demo Mode
 deploy/k8s/                   Kustomize base + example overlay
 desktop/                      Electron shell for the .dmg / .exe (runs the standalone server)
 ```

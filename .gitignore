@@ -47,3 +47,6 @@ deploy/k8s/**/secrets.env
 
 # desktop builds
 /dist-desktop
+
+# Netlify CLI / deploy tooling
+.netlify/

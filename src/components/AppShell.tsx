@@ -17,6 +17,7 @@ import { RateLimitBanner } from "./RateLimitBanner";
 import { GithubIcon, Kbd, Tip } from "./ui/primitives";
 import { withBase } from "@/lib/basePath";
 import { DEMO_ONLY } from "@/lib/demoOnly";
+import { SNAPSHOT_REPOS } from "@/lib/demo";
 
 const NAV = [
   { href: "/inbox", label: "Inbox", icon: Inbox, key: "i" },
@@ -140,7 +141,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="flex items-center gap-2 border-b border-clu/30 bg-clu/[0.06] px-5 py-1.5 text-xs text-clu">
               <FlaskConical className="size-3.5" />
               <span>
-                <b>Demo Mode</b> · sample data across 3 repos. Actions change local state only; nothing reaches GitHub or Slack.
+                <b>Demo Mode</b> · 3 sample repos plus a read-only snapshot of real PRs from {SNAPSHOT_REPOS.length} open-source repos. Actions change local state only; nothing reaches GitHub or Slack.
               </span>
               {DEMO_ONLY ? (
                 <a href="https://github.com/AbishaiMarkGundy/jetwall" className="ml-auto underline-offset-2 hover:underline">
