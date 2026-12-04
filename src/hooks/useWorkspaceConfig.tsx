@@ -8,6 +8,7 @@ import type { TeamRegistryPayload } from "@/lib/teamRegistry";
 import type { SharedReposPayload } from "@/lib/types";
 import { withBase } from "@/lib/basePath";
 import { DEMO_ONLY } from "@/lib/demoOnly";
+import type { StoredRange } from "@/lib/timeRange";
 
 const CONFIG_KEY = "jetwall:config:v1";
 const NUDGE_LOG_KEY = "jetwall:nudge-log:v1";
@@ -18,7 +19,8 @@ export interface Prefs {
   inboxView?: string;
   boardTeam?: string;
   insightsTeam?: string;
-  insightsRange?: string;
+  /** The picked range and the dates it resolved to (older prefs: the expression only). */
+  insightsRange?: StoredRange | string;
 }
 
 /** Storage keys are scoped per GitHub login, so two people who sign in on the

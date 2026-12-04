@@ -3,7 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useSyncExternalStore } from "react";
 import { DEMO_REPOS, demoAction, demoHistory, demoPulls, demoQueues } from "@/lib/demo";
-import type { HistoryPayload, PullsPayload, QueuesPayload } from "@/lib/types";
+import type { GitHubFeature, HistoryPayload, PullsPayload, QueuesPayload } from "@/lib/types";
+import { historyCacheOptions, historyRangeKey, type HistoryRange } from "@/lib/historyQuery";
 import { useWorkspaceConfig } from "./useWorkspaceConfig";
 import { withBase } from "@/lib/basePath";
 import { isRateLimitLow, mergeRateLimit, pollInterval, type RateLimit } from "@/lib/rateLimit";
@@ -62,9 +63,11 @@ export interface GitHubStatus {
   limitedUntil: number | null;
   /** Configured repos the server hasn't loaded yet. */
   pending: number;
+  /** The feature whose GitHub call was refused. */
+  limitedBy: GitHubFeature | null;
 }
 
-let status: GitHubStatus = { rateLimit: null, limitedUntil: null, pending: 0 };
+let status: GitHubStatus = { rateLimit: null, limitedUntil: null, pending: 0, limitedBy: null };
 const listeners = new Set<() => void>();
 
 function setStatus(next: GitHubStatus) {
@@ -72,7 +75,8 @@ function setStatus(next: GitHubStatus) {
     next.rateLimit?.remaining === status.rateLimit?.remaining &&
     next.rateLimit?.resetAt === status.rateLimit?.resetAt &&
     next.limitedUntil === status.limitedUntil &&
-    next.pending === status.pending;
+    next.pending === status.pending &&
+    next.limitedBy === status.limitedBy;
   if (same) return;
   status = next;
   listeners.forEach((l) => l());
@@ -83,6 +87,7 @@ interface StatusFields {
   rateLimited?: boolean;
   resumesAt?: string | null;
   pending?: number;
+  limitedBy?: GitHubFeature | null;
 }
 
 export function noteGitHubStatus(res: StatusFields, kind: string) {
@@ -91,11 +96,12 @@ export function noteGitHubStatus(res: StatusFields, kind: string) {
     rateLimit: res.rateLimit ? mergeRateLimit(status.rateLimit, res.rateLimit) : status.rateLimit,
     limitedUntil: Number.isFinite(until) ? until : res.rateLimited === false ? null : status.limitedUntil,
     pending: kind === "pulls" ? (res.pending ?? 0) : status.pending,
+    limitedBy: Number.isFinite(until) ? (res.limitedBy ?? status.limitedBy) : res.rateLimited === false ? null : status.limitedBy,
   });
 }
 
 export const getGitHubStatus = () => status;
-const NO_STATUS: GitHubStatus = { rateLimit: null, limitedUntil: null, pending: 0 };
+const NO_STATUS: GitHubStatus = { rateLimit: null, limitedUntil: null, pending: 0, limitedBy: null };
 
 export function useGitHubStatus(): GitHubStatus {
   return useSyncExternalStore(
@@ -180,22 +186,25 @@ export function useTeamMembersImport() {
   });
 }
 
-/** Merged-PR history for "past N days" or an exact { from, to } window (ms). */
-export function useHistory(range: number | { from: number; to: number } | null) {
+/**
+ * Merged-PR history for "past N days" or a fixed { from, to } window (ms). The key
+ * is the exact window: callers resolve relative ranges to dates once (see
+ * resolveRange), so time passing never starts a new query. See historyCacheOptions.
+ */
+export function useHistory(range: HistoryRange | null) {
   const { config, hydrated, reposReady } = useWorkspaceConfig();
   const repos = useScopedRepos();
-  // Round to the minute so live ranges don't refetch on every render.
-  const key = range === null ? null : typeof range === "number" ? range : [Math.floor(range.from / 60_000), Math.floor(range.to / 60_000)];
-  return useQuery<HistoryPayload>({
-    queryKey: ["history", config.demoMode, repos, key],
+  const query = useQuery<HistoryPayload>({
+    queryKey: ["history", config.demoMode, repos, range === null ? null : historyRangeKey(range)],
     queryFn: () =>
       config.demoMode
         ? demoHistory(range!, repos)
         : postTracked<HistoryPayload>("/api/github/history", typeof range === "number" ? { repos, days: range } : { repos, from: range!.from, to: range!.to }, "history"),
     enabled: hydrated && reposReady && repos.length > 0 && range !== null,
-    staleTime: 60_000,
+    ...historyCacheOptions(range ?? 0),
     retry: (n, err) => !(err instanceof ApiError && err.status === 401) && n < 1,
   });
+  return query;
 }
 
 export type QueueActionKind = "enqueue" | "dequeue" | "merge" | "ready_for_review" | "convert_to_draft";

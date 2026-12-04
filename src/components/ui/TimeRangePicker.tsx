@@ -3,7 +3,7 @@
 import { CalendarDays, ChevronLeft, ChevronRight, Clock, Globe } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cx } from "@/lib/format";
-import { EXAMPLES, MAX_RANGE_DAYS, PRESETS, fixedExpr, parseRange, rangeDays, shiftRange, zoneLabel, type TimeRange } from "@/lib/timeRange";
+import { EXAMPLES, MAX_RANGE_DAYS, PRESETS, fixedExpr, parseRange, rangeDays, rangeTitle, shiftRange, zoneLabel, type ResolvedRange } from "@/lib/timeRange";
 
 const toLocalInput = (t: number) => {
   const d = new Date(t);
@@ -12,10 +12,14 @@ const toLocalInput = (t: number) => {
 };
 
 /**
- * Datadog-style range picker: a compact trigger ("3w  Past 3 Weeks"), ◀ ▶ to
- * step the window, and a panel that accepts typed ranges, presets or a calendar.
+ * Datadog-style range picker: a compact trigger ("3w  Past 3 Weeks · Nov 13 – Dec 4"),
+ * ◀ ▶ to step the window, and a panel that accepts typed ranges, presets or a calendar.
+ * `value` is already resolved to fixed dates; `onChange` gets the expression picked,
+ * which the caller resolves (to = now).
  */
-export function TimeRangePicker({ value, onChange, now }: { value: TimeRange; onChange: (expr: string) => void; now: number }) {
+export function TimeRangePicker({ value, onChange }: { value: ResolvedRange; onChange: (expr: string) => void }) {
+  // When the range was resolved: "now" for previews, so the clock never re-renders this.
+  const now = value.at;
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [calendar, setCalendar] = useState(false);
@@ -64,14 +68,14 @@ export function TimeRangePicker({ value, onChange, now }: { value: TimeRange; on
       >
         <Clock className="size-3.5 shrink-0 text-mute" />
         <span className="rounded bg-panel-2 px-1.5 font-mono text-[10.5px] text-sub">{preset?.short ?? (value.live ? "live" : "fixed")}</span>
-        <span className="truncate">{value.label}</span>
+        <span className="truncate">{rangeTitle(value)}</span>
       </button>
       <div className="flex">
-        <button onClick={() => onChange(shiftRange(value, -1, now).expr)} className="rounded-l-full border border-line bg-panel p-1.5 text-sub hover:bg-panel-2 hover:text-ink" aria-label="Earlier" title="Earlier">
+        <button onClick={() => onChange(shiftRange(value, -1, Date.now()).expr)} className="rounded-l-full border border-line bg-panel p-1.5 text-sub hover:bg-panel-2 hover:text-ink" aria-label="Earlier" title="Earlier">
           <ChevronLeft className="size-4" />
         </button>
         <button
-          onClick={() => onChange(shiftRange(value, 1, now).expr)}
+          onClick={() => onChange(shiftRange(value, 1, Date.now()).expr)}
           disabled={value.to >= now - 60_000}
           className="rounded-r-full border border-l-0 border-line bg-panel p-1.5 text-sub hover:bg-panel-2 hover:text-ink disabled:opacity-40"
           aria-label="Later"
@@ -150,7 +154,7 @@ export function TimeRangePicker({ value, onChange, now }: { value: TimeRange; on
                   <button
                     onClick={() => {
                       const f = new Date(cal.from).getTime();
-                      const t = Math.min(new Date(cal.to).getTime(), now);
+                      const t = Math.min(new Date(cal.to).getTime(), Date.now());
                       if (Number.isFinite(f) && Number.isFinite(t) && t > f && (t - f) / 86_400_000 <= MAX_RANGE_DAYS) choose(fixedExpr(f, t));
                     }}
                     className="jw-btn h-7 w-full rounded border border-wall/50 text-wall"

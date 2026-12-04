@@ -1,11 +1,12 @@
 "use client";
 
-import { Clock, GitMerge, Hourglass, Ruler, TrainFront, Trophy } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Clock, GitMerge, Hourglass, Loader2, RefreshCw, Ruler, TrainFront, Trophy } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useHistory } from "@/hooks/useGitHubData";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
-import { DEFAULT_RANGE, parseRange } from "@/lib/timeRange";
+import { historyPanels } from "@/lib/historyQuery";
+import { resolveRange, restoreRange, storeRange, type ResolvedRange } from "@/lib/timeRange";
 import { PerspectivePicker } from "../ui/Pickers";
 import { TimeRangePicker } from "../ui/TimeRangePicker";
 import { computeInsights, type InsightsReport } from "@/lib/analytics";
@@ -112,17 +113,36 @@ function Bottlenecks({ b }: { b: InsightsReport["bottlenecks"] }) {
   );
 }
 
+/** "Partial results": how many repos are missing and when they should fill in. */
+function PartialNote({ missing, retryAt }: { missing: number; retryAt?: string | null }) {
+  const at = retryAt ? Date.parse(retryAt) : NaN;
+  const when = Number.isFinite(at) ? `around ${new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "on the next refresh";
+  return (
+    <div role="status" className="mb-3 flex items-center gap-2 rounded border border-line bg-panel/60 px-3 py-1.5 text-xs text-sub">
+      <Loader2 className="size-3.5 shrink-0 animate-spin text-mute" />
+      <span>
+        <b className="text-ink">Partial results</b> · {missing} {missing === 1 ? "repo" : "repos"} still loading; they&apos;ll fill in {when}. Numbers below cover the rest.
+      </span>
+    </div>
+  );
+}
+
 export function InsightsView() {
   const { teams, prefs, setPref, hydrated } = useWorkspaceConfig();
-  // Clock ticks once a minute so live ranges ("Past 3 Weeks") stay current.
-  const [now, setNow] = useState(0);
+  // The range is resolved to fixed dates when it's picked, refreshed, or the page
+  // loads, never on a timer: the query (and the panels) stay put as time passes.
+  const [range, setRange] = useState<ResolvedRange | null>(null);
   useEffect(() => {
-    setNow(Date.now()); // eslint-disable-line react-hooks/set-state-in-effect
-    const t = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(t);
-  }, []);
-  const expr = prefs.insightsRange ?? DEFAULT_RANGE;
-  const range = useMemo(() => (now ? (parseRange(expr, now) ?? parseRange(DEFAULT_RANGE, now)) : null), [expr, now]);
+    if (hydrated && !range) setRange(restoreRange(prefs.insightsRange, Date.now())); // eslint-disable-line react-hooks/set-state-in-effect
+  }, [hydrated, range, prefs.insightsRange]);
+  const apply = useCallback(
+    (r: ResolvedRange | null) => {
+      if (!r) return;
+      setRange(r);
+      setPref("insightsRange", storeRange(r));
+    },
+    [setPref],
+  );
   const scope = prefs.insightsTeam && teams.some((t) => `team:${t.id}` === prefs.insightsTeam) ? prefs.insightsTeam : "me";
   const team = scope.startsWith("team:") ? teams.find((t) => `team:${t.id}` === scope) ?? null : null;
   const history = useHistory(hydrated && range ? { from: range.from, to: range.to } : null);
@@ -134,7 +154,16 @@ export function InsightsView() {
     const r = computeInsights(history.data.merged.filter((p) => members.has(p.author.toLowerCase())), range);
     return { ...r, leaderboard: r.leaderboard.filter((row) => members.has(row.login.toLowerCase())) };
   }, [history.data, range, team]);
-  const days = range ? Math.max(1, Math.round((range.to - range.from) / 86_400_000)) : 0;
+  // Refresh: resolve the range again (to = now). Same dates (a fixed range): ask again anyway.
+  const refresh = () => {
+    if (!range) return;
+    const next = resolveRange(range.expr, Date.now());
+    if (next && (next.from !== range.from || next.to !== range.to)) apply(next);
+    else history.refetch();
+  };
+  const panels = historyPanels(history);
+  const missing = history.data?.missingRepos?.length ?? 0;
+  const days = range ? Math.max(1, Math.floor((range.to - range.from) / 86_400_000)) : 0;
   const maxReviews = Math.max(1, ...(report?.leaderboard.map((r) => r.reviewsGiven) ?? [1]));
 
   return (
@@ -144,22 +173,34 @@ export function InsightsView() {
           <h1 className="text-lg font-semibold tracking-tight">
             Team Insights
           </h1>
-          <p className="text-xs text-sub/60">Computed live from GitHub merge history. Nothing is stored.</p>
+          <p className="text-xs text-sub/60">Computed from GitHub merge history for the dates shown.</p>
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
           <PerspectivePicker value={scope} onChange={(v) => setPref("insightsTeam", v)} meLabel="Everyone" />
-          {range && <TimeRangePicker value={range} now={now} onChange={(e) => setPref("insightsRange", e)} />}
+          {range && <TimeRangePicker value={range} onChange={(e) => apply(resolveRange(e, Date.now()))} />}
+          {range && (
+            <button
+              onClick={refresh}
+              disabled={history.isFetching}
+              className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-panel px-3 text-xs text-sub hover:bg-panel-2 hover:text-ink disabled:opacity-60"
+              title={range.live ? "Load up to now" : "Load again"}
+            >
+              <RefreshCw className={cx("size-3.5", history.isFetching && "animate-spin")} />
+              Refresh
+            </button>
+          )}
         </div>
       </div>
 
       <div className="mb-4 empty:hidden"><ConnectGate error={history.error} /></div>
       <GitHubErrors errors={history.data?.errors} />
-      {history.isLoading && <div className="grid gap-3 md:grid-cols-4">{[0, 1, 2, 3].map((i) => <div key={i} className="panel h-28 animate-pulse" />)}</div>}
+      {missing > 0 && <PartialNote missing={missing} retryAt={history.data?.retryAt} />}
+      {panels.skeleton && <div className="grid gap-3 md:grid-cols-4">{[0, 1, 2, 3].map((i) => <div key={i} className="panel h-28 animate-pulse" />)}</div>}
 
       {report && report.totalMerged === 0 && <EmptyState icon={<GitMerge className="size-6" />} title={`No merged PRs ${team ? `by ${team.name} ` : ""}in ${range?.label.toLowerCase() ?? "this range"}`} />}
 
       {report && report.totalMerged > 0 && (
-        <div className={cx("space-y-4 transition-opacity", history.isFetching && "opacity-60")}>
+        <div className={cx("space-y-4 transition-opacity", panels.dimmed && "opacity-60")}>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Kpi tone="amber" icon={<Hourglass className="size-3.5" />} label="Median time to first review" value={hoursLabel(report.medianTimeToFirstReview)} sub="ready → first non-author review" />
             <Kpi tone="cyan" icon={<Clock className="size-3.5" />} label="Median time to merge" value={hoursLabel(report.medianTimeToMerge)} sub="ready for review → merged" />

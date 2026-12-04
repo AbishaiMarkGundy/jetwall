@@ -34,6 +34,7 @@ import { GITHUB_CONCURRENCY, pool } from "../pool";
 import { mergeRateLimit, readRateLimit, type RateLimit } from "../rateLimit";
 import type { PullChange, PullState } from "./incremental";
 import { changedPullsSearches } from "./incremental";
+import { historyQuery, splitSearch, type Pacer, type Window as HistoryWindow } from "./history";
 
 /**
  * Per-repo work runs through a pool of GITHUB_CONCURRENCY requests, so large
@@ -415,6 +416,44 @@ export async function fetchMergedHistory(
   );
   merged.sort((a, b) => a.mergedAt.localeCompare(b.mergedAt));
   return { merged: merged.filter((m) => { const t = Date.parse(m.mergedAt); return t >= from && t <= to; }), errors: [...errors, ...failed, ...(rateLimited ? ["GitHub rate limit hit; history is incomplete. Try again in a few minutes."] : [])], rateLimit, rateLimited: !!rateLimited };
+}
+
+/**
+ * One merged-history search (many repos, one window), every page, each page through
+ * `pacer`. If the first page shows the search nearing GitHub's 1000-result cap, it
+ * stops and returns `split` (the parts to search instead). Rate-limit refusals throw
+ * RateLimitedError; GitHub-side errors (no `search` back) return `ok: false`.
+ */
+export async function searchMergedBatch(
+  client: GitHubClient,
+  pacer: Pacer,
+  repos: readonly RepoSlug[],
+  window: HistoryWindow,
+): Promise<{ ok: boolean; merged: MergedPullRequest[]; split: { repos: RepoSlug[]; window: HistoryWindow }[] | null; errors: string[]; rateLimit: RateLimit | null }> {
+  const toRepo = repoLookup(repos);
+  const q = historyQuery(repos, window);
+  const merged: MergedPullRequest[] = [];
+  const errors: string[] = [];
+  let rateLimit: RateLimit | null = null;
+  let after: string | null = null;
+  for (let page = 0; ; page++) {
+    const r = await pacer.run(() => partial(client, MERGED_HISTORY_QUERY, { q, after }));
+    rateLimit = mergeRateLimit(rateLimit, r.rateLimit);
+    const search = r.data?.search;
+    if (!search) return { ok: false, merged, split: null, errors: r.errors.length ? r.errors : [`GitHub didn't answer the merged-PR search for ${repos.join(", ")}`], rateLimit };
+    errors.push(...r.errors);
+    if (page === 0) {
+      const split = splitSearch(repos, window, Number(search.issueCount) || 0);
+      if (split) return { ok: true, merged: [], split, errors, rateLimit };
+    }
+    for (const n of search.nodes ?? []) {
+      const m = mapMergedPullRequest(n);
+      const repo = m && toRepo(m.repo);
+      if (m && repo) merged.push({ ...m, repo });
+    }
+    if (!search.pageInfo?.hasNextPage) return { ok: true, merged, split: null, errors, rateLimit };
+    after = search.pageInfo.endCursor;
+  }
 }
 
 /** Repos per access-check query (each costs one node). */

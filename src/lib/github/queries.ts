@@ -108,6 +108,7 @@ export function buildQueuesQuery(repoCount: number): string {
 export const MERGED_HISTORY_QUERY = /* GraphQL */ `
   query MergedHistory($q: String!, $after: String) {
     search(query: $q, type: ISSUE, first: 50, after: $after) {
+      issueCount
       pageInfo { hasNextPage endCursor }
       nodes {
         ... on PullRequest {
