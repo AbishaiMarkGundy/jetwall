@@ -1,10 +1,11 @@
-import { parseConfig } from "@/lib/config";
+import { LOGIN_RE, parseConfig } from "@/lib/config";
 import type { Nudge, NudgeKind } from "@/lib/nudges";
 import { resolveGitHubToken } from "@/lib/server/token";
 import { deliverNudge, resolveSlackTarget } from "@/lib/slack/send";
 
 const KINDS = new Set<NudgeKind>(["STALE_PR", "UNADDRESSED_COMMENTS", "REVIEWER_FOLLOW_UP", "QUEUE_BLOCKER"]);
-const LOGIN = /^[A-Za-z0-9-]+(\[bot\])?$/;
+// A GitHub login (see LOGIN_RE), optionally an app's "[bot]" account.
+const LOGIN = new RegExp(`^(?:${LOGIN_RE.source.slice(1, -1)})(\\[bot\\])?$`);
 const isHttps = (s: unknown): s is string => typeof s === "string" && /^https:\/\//.test(s);
 
 /** Validate a client-built nudge: only well-formed fields reach Slack. */

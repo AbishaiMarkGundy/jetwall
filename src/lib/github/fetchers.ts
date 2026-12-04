@@ -26,6 +26,30 @@ import {
   MY_REPOS_QUERY,
   VIEWER_QUERY,
 } from "./queries";
+import { MAX_REPOS } from "../config";
+
+// Shared with parseConfig, so a saved workspace never holds more repos than we fetch.
+export { MAX_REPOS };
+/**
+ * Repos per GraphQL request: each repo is an aliased block, so big scopes are
+ * split into several requests that run in parallel.
+ *
+ * Pull requests are fetched one repo per request. Per repo the query can touch
+ * about 55,250 nodes (50 PRs, each with 40 review threads x 25 comments plus
+ * reviews), and GitHub rejects a query over 500,000 nodes, so at most 9 repos
+ * would fit. Busy repos also hit GitHub's ~10s timeout on their own, and a
+ * timeout fails its whole request: one repo per request means a slow repo
+ * costs only itself. (fetchMergedHistory runs one request per repo the same
+ * way; even at MAX_REPOS that stays under GitHub's 100 concurrent requests.)
+ */
+const REPO_BATCH = 25;
+const PULLS_BATCH = 1;
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
 
 export type GitHubClient = typeof graphql;
 
@@ -41,7 +65,7 @@ export function parseRepos(input: unknown): RepoSlug[] {
   for (const r of input) {
     if (typeof r === "string" && REPO_RE.test(r.trim())) out.add(r.trim() as RepoSlug);
   }
-  return [...out].slice(0, 25);
+  return [...out].slice(0, MAX_REPOS);
 }
 
 function repoVars(repos: RepoSlug[]) {
@@ -87,26 +111,42 @@ export async function fetchViewer(client: GitHubClient, owners: string[]): Promi
   return { login: viewer.login, avatarUrl: viewer.avatarUrl, name: viewer.name ?? null, teams };
 }
 
+/**
+ * Runs a per-repo aliased query in batches of REPO_BATCH, in parallel, through
+ * partial(). Returns each repo's block (null if missing) in input order, plus
+ * every batch's errors: one failing batch doesn't drop the others.
+ */
+async function batchedRepoQuery(client: GitHubClient, repos: RepoSlug[], build: (count: number) => string, size = REPO_BATCH) {
+  const batches = chunks(repos, size);
+  const settled = await Promise.allSettled(batches.map((batch) => partial(client, build(batch.length), repoVars(batch))));
+  // A GitHub-side failure (5xx, e.g. a 502 timeout on very large repos) costs only
+  // that batch. Auth and network errors, or every batch failing, still throw.
+  const statusOf = (e: unknown) => (e as { status?: unknown })?.status;
+  const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+  const fatal = rejected.find((r) => !(Number(statusOf(r.reason)) >= 500)) ?? (rejected.length === settled.length ? rejected[0] : undefined);
+  if (fatal) throw fatal.reason;
+  const results = settled.map((r, b) =>
+    r.status === "fulfilled"
+      ? r.value
+      : { data: {} as any, errors: [`GitHub couldn't load ${batches[b].join(", ")} in time (HTTP ${statusOf(r.reason)}). Very busy repos can time out; try refreshing.`] },
+  );
+  const blocks = results.flatMap(({ data }, b) => batches[b].map((repo, i) => ({ repo, block: (data?.[`r${i}`] ?? null) as any })));
+  return { blocks, errors: results.flatMap((r) => r.errors) };
+}
+
 export async function fetchScopedPullRequests(client: GitHubClient, repos: RepoSlug[]): Promise<PullsPayload> {
   const viewerP = fetchViewer(client, repos.map((r) => r.split("/")[0]));
   if (!repos.length) return { viewer: await viewerP, pulls: [], recentlyMerged: [], errors: [] };
-  const [viewer, { data, errors }] = await Promise.all([
-    viewerP,
-    partial(client, buildPullsQuery(repos.length), repoVars(repos)),
-  ]);
+  const [viewer, { blocks, errors }] = await Promise.all([viewerP, batchedRepoQuery(client, repos, buildPullsQuery, PULLS_BATCH)]);
   const conn = (key: "pullRequests" | "merged") =>
-    repos.flatMap((repo, i) => {
-      const r = data?.[`r${i}`];
-      if (!r) return [];
-      return (r[key]?.nodes ?? []).filter(Boolean).map((pr: any) => mapPullRequest(pr, repo));
-    });
+    blocks.flatMap(({ repo, block }) => (block?.[key]?.nodes ?? []).filter(Boolean).map((pr: any) => mapPullRequest(pr, repo)));
   return { viewer, pulls: conn("pullRequests"), recentlyMerged: conn("merged").filter((p: { mergedAt: string | null }) => p.mergedAt), errors };
 }
 
 export async function fetchRepoMergeQueues(client: GitHubClient, repos: RepoSlug[]): Promise<QueuesPayload> {
   if (!repos.length) return { queues: [], errors: [] };
-  const { data, errors } = await partial(client, buildQueuesQuery(repos.length), repoVars(repos));
-  const queues = repos.flatMap((repo, i) => (data?.[`r${i}`] ? [mapMergeQueue(data[`r${i}`], repo)] : []));
+  const { blocks, errors } = await batchedRepoQuery(client, repos, buildQueuesQuery);
+  const queues = blocks.flatMap(({ repo, block }) => (block ? [mapMergeQueue(block, repo)] : []));
   return { queues, errors };
 }
 

@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useHistory, usePulls, useTeamMembersImport } from "@/hooks/useGitHubData";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
 import { COLUMN_META } from "@/lib/board";
-import { BOARD_COLUMNS, newTeam, type Team, type TeamNotify } from "@/lib/config";
+import { BOARD_COLUMNS, LOGIN_RE, newTeam, type Team, type TeamNotify } from "@/lib/config";
 import { buildDigestMessage, buildTeamDigest } from "@/lib/digest";
 import { ageShort, cx } from "@/lib/format";
 import { describeChange, type ProposalKind, type TeamRegistryPayload } from "@/lib/teamRegistry";
@@ -195,7 +195,7 @@ export function TeamsSettings() {
 
                 <div>
                   <label className={label}>Members (GitHub logins)</label>
-                  <ListEditor items={t.members} onChange={(members) => setTeam(t.id, { members })} placeholder="octocat hubot" validate={(v) => /^[A-Za-z0-9-]+$/.test(v)} />
+                  <ListEditor items={t.members} onChange={(members) => setTeam(t.id, { members })} placeholder="octocat hubot" validate={(v) => LOGIN_RE.test(v)} />
                 </div>
 
                 <div>

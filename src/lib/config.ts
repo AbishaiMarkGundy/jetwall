@@ -206,8 +206,15 @@ export const DEFAULT_CONFIG: WorkspaceConfig = {
   mergeMethod: "SQUASH",
 };
 
+/** Most repos a workspace can watch; fetchers query them in batches (see github/fetchers.ts). */
+export const MAX_REPOS = 50;
+
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const LOGIN_RE = /^[A-Za-z0-9-]+$/;
+/**
+ * A GitHub login: letters, digits and inner hyphens, plus the underscore that
+ * Enterprise Managed User logins carry (e.g. ABC123_shortcode).
+ */
+export const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const WEBHOOK_RE = /^https:\/\/hooks\.slack\.com\//;
 
@@ -333,7 +340,7 @@ export function parseConfig(input: unknown): WorkspaceConfig {
   return {
     version: 2,
     demoMode: bool(o.demoMode, DEFAULT_CONFIG.demoMode),
-    repos: strList(o.repos, REPO_RE).slice(0, 50),
+    repos: strList(o.repos, REPO_RE).slice(0, MAX_REPOS),
     hiddenRepos: strList(o.hiddenRepos, REPO_RE),
     repoGroups: groups,
     teams,
