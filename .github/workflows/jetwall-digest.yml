@@ -37,9 +37,6 @@ jobs:
           git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_REF"
           git checkout -q FETCH_HEAD
           git log -1 --format='Checked out %H'
-        with:
-          sparse-checkout: jetwall.config.json
-          sparse-checkout-cone-mode: false
       - name: Post team digests
         env:
           JETWALL_URL: ${{ secrets.JETWALL_URL }}
