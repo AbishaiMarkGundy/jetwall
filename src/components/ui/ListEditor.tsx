@@ -14,7 +14,7 @@ export const splitList = (text: string) => text.split(/[\s,]+/).map((s) => s.tri
  * `multiline` takes a pasted list (one per line): valid values are added and any
  * invalid ones stay in the box to fix. Single-line mode adds only when all are valid.
  */
-export function ListEditor({ items, onChange, placeholder, validate, multiline = false }: { items: string[]; onChange: (v: string[]) => void; placeholder: string; validate: (s: string) => boolean; multiline?: boolean }) {
+export function ListEditor({ items, onChange, placeholder, validate, multiline = false, canRemove = true, busy = false }: { items: string[]; onChange: (v: string[]) => void; placeholder: string; validate: (s: string) => boolean; multiline?: boolean; canRemove?: boolean; busy?: boolean }) {
   const [draft, setDraft] = useState("");
   const vals = splitList(draft);
   const bad = vals.filter((v) => !validate(v));
@@ -38,14 +38,14 @@ export function ListEditor({ items, onChange, placeholder, validate, multiline =
           <input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder={placeholder}
             className={cx(input, "flex-1 font-mono", invalid && "border-fail/60")} />
         )}
-        <Button tone="cyan" onClick={add} disabled={!canAdd}><Plus className="size-3.5" /> Add{multiline && vals.length > 1 ? ` ${vals.length - bad.length}` : ""}</Button>
+        <Button tone="cyan" onClick={add} disabled={!canAdd || busy}><Plus className="size-3.5" /> Add{multiline && vals.length > 1 ? ` ${vals.length - bad.length}` : ""}</Button>
       </div>
       {multiline && invalid && <p className="mt-1 text-[11px] text-fail">Not valid: {bad.slice(0, 5).join(", ")}{bad.length > 5 ? ` and ${bad.length - 5} more` : ""}</p>}
       <div className="mt-2 flex flex-wrap gap-1.5">
         {items.map((it) => (
           <span key={it} className="inline-flex items-center gap-1 rounded border border-line bg-canvas/60 py-0.5 pr-1 pl-2 font-mono text-[11px]">
             {it}
-            <button onClick={() => onChange(items.filter((x) => x !== it))} className="text-mute hover:text-fail" aria-label={`Remove ${it}`}><Trash2 className="size-3" /></button>
+            {canRemove && <button onClick={() => onChange(items.filter((x) => x !== it))} disabled={busy} className="text-mute hover:text-fail" aria-label={`Remove ${it}`}><Trash2 className="size-3" /></button>}
           </span>
         ))}
         {!items.length && <span className="text-[11px] text-mute">None yet.</span>}

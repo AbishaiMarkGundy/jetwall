@@ -5,6 +5,7 @@ import { DEFAULT_CONFIG, parseConfig, redactConfig, type Team, type WorkspaceCon
 import { useQuery } from "@tanstack/react-query";
 import { DEMO_TEAMS } from "@/lib/demo";
 import type { TeamRegistryPayload } from "@/lib/teamRegistry";
+import type { SharedReposPayload } from "@/lib/types";
 import { withBase } from "@/lib/basePath";
 
 const CONFIG_KEY = "jetwall:config:v1";
@@ -49,6 +50,16 @@ interface Ctx {
   /** True when teams come from the shared server store, not this browser. */
   sharedTeams: boolean;
   refetchRegistry: () => void;
+  /**
+   * Repos to watch (outside Demo Mode): the instance's shared list, as far as this
+   * user can see it, plus any saved only in this browser.
+   */
+  repos: string[];
+  /** False until the shared repo list has loaded (or there isn't one). */
+  reposReady: boolean;
+  /** The shared repo list from the server, if there's a shared store. */
+  sharedRepos: SharedReposPayload | null;
+  refetchSharedRepos: () => void;
   prefs: Prefs;
   setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void;
   /** Manual-nudge cooldowns (stateless dedup, per browser). */
@@ -160,14 +171,39 @@ export function WorkspaceConfigProvider({ children }: { children: ReactNode }) {
   const sharedTeams = !!registry && registry.backend !== "none";
   const refetchRegistry = registryQuery.refetch;
 
+  const sharedReposQuery = useQuery<SharedReposPayload | null>({
+    queryKey: ["shared-repos"],
+    queryFn: async () => {
+      const r = await fetch(withBase("/api/repos"));
+      return r.ok ? r.json() : null;
+    },
+    enabled: hydrated && !config.demoMode,
+    staleTime: 60_000,
+  });
+  const sharedRepos = sharedReposQuery.data ?? null;
+  const refetchSharedRepos = sharedReposQuery.refetch;
+  const reposReady = hydrated && (config.demoMode || sharedReposQuery.isFetched);
+  const repos = useMemo(() => {
+    const seen = new Set<string>();
+    return [...(sharedRepos?.repos ?? []), ...config.repos].filter((r) => {
+      const k = r.toLowerCase();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }, [sharedRepos, config.repos]);
+
   const teams = useMemo(() => {
     if (sharedTeams && registry!.teams.length) return registry!.teams;
     if (config.demoMode && !config.teams.length) return DEMO_TEAMS;
     return sharedTeams ? registry!.teams : config.teams;
   }, [sharedTeams, registry, config.demoMode, config.teams]);
   const value = useMemo(
-    () => ({ config, hydrated, update, replace, exportJson, nudgeLog, recordNudge, teams, fromServer, registry, sharedTeams, refetchRegistry: () => void refetchRegistry(), prefs, setPref }),
-    [config, hydrated, update, replace, exportJson, nudgeLog, recordNudge, teams, fromServer, registry, sharedTeams, refetchRegistry, prefs, setPref],
+    () => ({
+      config, hydrated, update, replace, exportJson, nudgeLog, recordNudge, teams, fromServer, registry, sharedTeams, refetchRegistry: () => void refetchRegistry(),
+      repos, reposReady, sharedRepos, refetchSharedRepos: () => void refetchSharedRepos(), prefs, setPref,
+    }),
+    [config, hydrated, update, replace, exportJson, nudgeLog, recordNudge, teams, fromServer, registry, sharedTeams, refetchRegistry, repos, reposReady, sharedRepos, refetchSharedRepos, prefs, setPref],
   );
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }

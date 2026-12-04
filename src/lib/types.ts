@@ -152,6 +152,8 @@ export interface PullsPayload {
   pulls: PullRequest[];
   /** Configured repos not loaded yet: a cold start is spread out to stay under GitHub's per-minute limits. */
   pending?: number;
+  /** Configured repos this user's token can't see: left out, since repo data is shared across users. */
+  hidden?: number;
   /** Recently merged PRs (last few per repo) for "Merging and recently merged". */
   recentlyMerged: PullRequest[];
   errors: string[];
@@ -183,4 +185,21 @@ export interface HistoryPayload {
   rateLimited?: boolean;
   /** ISO time the server will call GitHub again. */
   resumesAt?: string | null;
+}
+
+/** GET/POST /api/repos: the instance's shared repo list, as this user sees it. */
+export interface SharedReposPayload {
+  /** "none" when there's no shared store: repos live in each browser. */
+  backend: "kubernetes" | "file" | "none";
+  /** Shared repos this user's token can see (canonical names). */
+  repos: RepoSlug[];
+  /** Shared repos this user can't see. */
+  hidden: number;
+  /** Shared repos whose access couldn't be checked yet (e.g. rate limited). */
+  unchecked: number;
+  /** May remove shared repos (JETWALL_ADMINS; everyone when unset). */
+  canRemove: boolean;
+  location: string | null;
+  /** POST: requested repos that weren't added because this user can't see them (or they don't exist). */
+  rejected?: RepoSlug[];
 }

@@ -14,7 +14,11 @@ export interface Actor {
 export interface Backend {
   kind: RegistryBackend;
   location: string;
-  read(actor: Actor | null): Promise<{ teams: Team[]; proposals: TeamProposal[] }>;
+  read(actor: Actor | null): Promise<{ teams: Team[]; proposals: TeamProposal[]; repos: string[] }>;
+  /** Any signed-in user may add shared repos. Returns the full list. */
+  addRepos(actor: Actor, repos: string[]): Promise<string[]>;
+  /** Approvers only (JETWALL_ADMINS). Returns the full list. */
+  removeRepos(actor: Actor, repos: string[]): Promise<string[]>;
   propose(actor: Actor, p: { kind: ProposalKind; teamId: string; team: Team; note: string }): Promise<TeamProposal>;
   /** Save immediately (approvers only). */
   apply(actor: Actor, p: { kind: ProposalKind; teamId: string; team: Team; note: string }): Promise<void>;
@@ -89,6 +93,18 @@ export async function registryTeams(): Promise<Team[] | null> {
     return (await b.read(null)).teams;
   } catch (err) {
     console.error("[jetwall] team registry read failed:", err);
+    return null;
+  }
+}
+
+/** The shared repo list for scheduled jobs; null when there's no shared store. */
+export async function registryRepos(): Promise<string[] | null> {
+  const b = registryBackend();
+  if (!b) return null;
+  try {
+    return (await b.read(null)).repos;
+  } catch (err) {
+    console.error("[jetwall] shared repo list read failed:", err);
     return null;
   }
 }

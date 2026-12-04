@@ -55,7 +55,7 @@ export function InboxView() {
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const { config, update, teams, hydrated, prefs, setPref } = useWorkspaceConfig();
+  const { config, update, teams, hydrated, prefs, setPref, reposReady } = useWorkspaceConfig();
   // URL wins (shareable links); otherwise the user's last choice, remembered per GitHub login.
   const wanted = params.get("view") ?? prefs.inboxView ?? "me";
   const view = wanted === "me" || teams.some((t) => `team:${t.id}` === wanted) ? wanted : "me";
@@ -191,7 +191,7 @@ export function InboxView() {
 
   const allPulls = useMemo(() => [...(pulls.data?.pulls ?? []), ...(pulls.data?.recentlyMerged ?? [])], [pulls.data]);
   const drawerPr = drawerId ? (allPulls.find((p) => p.id === drawerId) ?? null) : null;
-  const ready = hydrated && (config.demoMode || config.repos.length > 0);
+  const ready = hydrated && reposReady && (config.demoMode || repos.length > 0);
   const sprint = team && now ? sprintAt(team.sprint, now) : null;
 
   return (

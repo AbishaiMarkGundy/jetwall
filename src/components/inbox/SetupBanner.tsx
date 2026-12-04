@@ -21,7 +21,7 @@ interface Step {
 
 /** Graphite-style "Next step" onboarding banner, tuned for getting a team set up. */
 export function SetupBanner() {
-  const { config, hydrated } = useWorkspaceConfig();
+  const { config, hydrated, repos } = useWorkspaceConfig();
   const me = useMe();
   const [dismissed, setDismissed] = useState(true);
   useEffect(() => setDismissed(localStorage.getItem(DISMISS_KEY) === "1"), []); // eslint-disable-line react-hooks/set-state-in-effect
@@ -36,7 +36,7 @@ export function SetupBanner() {
     },
     {
       id: "repos", title: "Pick your repositories", time: "1 minute", cta: "Add repos",
-      body: "Choose the repos your team ships from. Up to 25.", href: "/settings#repos", done: config.repos.length > 0,
+      body: "Choose the repos your team ships from. Anyone on this jetwall sees repos once they're added.", href: "/settings#repos", done: repos.length > 0,
     },
     {
       id: "team", title: "Create your team", time: "3 minutes", cta: "Create a team",

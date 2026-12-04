@@ -114,11 +114,13 @@ const rawPr = (id: string, repo: string, extra: Record<string, unknown> = {}) =>
 });
 
 function fakeGitHub(opts: { remaining?: number; queueRepos?: string[] } = {}) {
-  const calls = { total: 0, viewer: 0, pulls: [] as string[], queues: [] as string[][], search: [] as string[], details: [] as string[][] };
+  const calls = { total: 0, access: 0, viewer: 0, pulls: [] as string[], queues: [] as string[][], search: [] as string[], details: [] as string[][] };
   // Per repo, the PRs GitHub "has": changed by tests to simulate activity.
   const prs = new Map<string, ReturnType<typeof rawPr>[]>();
   const changed: ReturnType<typeof rawPr>[] = [];
   const failPulls = new Set<string>();
+  /** token → repos that token can't see (private repos of someone else's org). */
+  const noAccess = new Map<string, Set<string>>();
   /**
    * `viewer`: "partial" answers without the user; "rate-limited" refuses like GitHub's GraphQL RATE_LIMITED.
    * `everything`: every call is refused, as GraphQL RATE_LIMITED or as a 403 secondary limit.
@@ -130,7 +132,7 @@ function fakeGitHub(opts: { remaining?: number; queueRepos?: string[] } = {}) {
       errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded for user ID 1." }],
     } as never);
   const rateLimit = () => ({ remaining: opts.remaining ?? 4000, limit: 5000, resetAt: "2026-12-04T13:00:00Z" });
-  const client = (async (query: string, vars: Record<string, unknown> = {}) => {
+  const clientFor = (token: string) => (async (query: string, vars: Record<string, unknown> = {}) => {
     calls.total++;
     if (fail.everything === "rate-limited") throw graphqlRateLimited();
     if (fail.everything === "secondary") {
@@ -138,6 +140,19 @@ function fakeGitHub(opts: { remaining?: number; queueRepos?: string[] } = {}) {
         status: 403,
         response: { headers: { "retry-after": String(fail.retryAfter ?? 120) }, data: {} },
       });
+    }
+    if (/RepoAccess/.test(query)) {
+      calls.access++;
+      const batch = Object.keys(vars)
+        .filter((k) => /^o\d+$/.test(k))
+        .map((k) => `${vars[k]}/${vars[`n${k.slice(1)}`]}`);
+      const denied = batch.flatMap((r, i) => (noAccess.get(token)?.has(r) ? [i] : []));
+      const data = { ...Object.fromEntries(batch.map((r, i) => [`r${i}`, denied.includes(i) ? null : { nameWithOwner: r }])), rateLimit: rateLimit() };
+      if (!denied.length) return data;
+      throw new GraphqlResponseError({ method: "POST", url: "/graphql" }, {}, {
+        data,
+        errors: denied.map((i) => ({ type: "NOT_FOUND", path: [`r${i}`], message: `Could not resolve to a Repository with the name '${batch[i]}'.` })),
+      } as never);
     }
     if ("q" in vars) {
       calls.search.push(String(vars.q));
@@ -171,19 +186,19 @@ function fakeGitHub(opts: { remaining?: number; queueRepos?: string[] } = {}) {
     if (failPulls.has(batch[0])) throw Object.assign(new Error("HTTP 502"), { status: 502 });
     return { r0: { pullRequests: { nodes: prs.get(batch[0]) ?? [] }, merged: { nodes: [] } }, rateLimit: rateLimit() };
   }) as unknown as GitHubClient;
-  return { client, calls, prs, changed, failPulls, fail };
+  return { client: clientFor("default"), clientFor, calls, prs, changed, failPulls, fail, noAccess };
 }
 
 /** `fullFetchesPerMinute` defaults high here so tests about other behavior can load many repos at once. */
 function harness(opts: Parameters<typeof fakeGitHub>[0] & { fullFetchesPerMinute?: number } = {}) {
   const gh = fakeGitHub(opts);
   let t = T0;
-  const state = createGitHubState({ now: () => t, clientFor: () => gh.client, fullFetchesPerMinute: opts.fullFetchesPerMinute ?? 1000 });
+  const state = createGitHubState({ now: () => t, clientFor: gh.clientFor, fullFetchesPerMinute: opts.fullFetchesPerMinute ?? 1000 });
   return { ...gh, state, advance: (ms: number) => (t += ms) };
 }
 
 describe("server GitHub state", () => {
-  it("serves tabs and views from one fetch within the TTL, keyed by token", async () => {
+  it("serves tabs, views and other users from one fetch within the TTL", async () => {
     const h = harness();
     const all = repos(30);
     const [a, b] = await Promise.all([h.state.getPulls("tok-1", all), h.state.getPulls("tok-1", all)]);
@@ -191,8 +206,48 @@ describe("server GitHub state", () => {
     await h.state.getPulls("tok-1", all);
     expect(h.calls.pulls).toHaveLength(30);
     expect(h.calls.viewer).toBe(1);
-    await h.state.getPulls("tok-2", all);
-    expect(h.calls.pulls).toHaveLength(60);
+    // A second user watching the same repos: only their own access check and viewer, no repo fetches.
+    const other = await h.state.getPulls("tok-2", all);
+    expect(h.calls.pulls).toHaveLength(30);
+    expect(other.pending).toBe(0);
+  });
+
+  it("a user who joins later sees repos someone else onboarded without fetching them again", async () => {
+    const h = harness({ fullFetchesPerMinute: FULL_FETCHES_PER_MINUTE });
+    const all = repos(100);
+    h.prs.set(all[42], [rawPr("p42", all[42])]);
+    for (let i = 0; i < 10; i++) {
+      if (!(await h.state.getPulls("alice", all)).pending) break;
+      h.advance(60_000);
+    }
+    expect(h.calls.pulls).toHaveLength(100);
+    const bob = await h.state.getPulls("bob", all);
+    expect(bob.pending).toBe(0);
+    expect(bob.pulls.map((p) => p.id)).toEqual(["p42"]);
+    expect(h.calls.pulls).toHaveLength(100);
+  });
+
+  it("never serves a shared repo to a user whose token can't see it", async () => {
+    const h = harness();
+    const all = repos(3);
+    h.prs.set(all[1], [rawPr("secret", all[1])]);
+    await h.state.getPulls("alice", all);
+    h.noAccess.set("bob", new Set([all[1]]));
+    const bob = await h.state.getPulls("bob", all);
+    expect(bob.pulls).toEqual([]);
+    expect(bob.hidden).toBe(1);
+    expect(bob.pending).toBe(0);
+    const visible = await h.state.visibleRepos("bob", all);
+    expect(visible.visible).toEqual([all[0], all[2]]);
+    const queues = await h.state.getQueues("bob", all);
+    expect(queues.queues.map((q) => q.repo)).toEqual([all[0], all[2]]);
+  });
+
+  it("concurrent users refreshing the same repos fetch each repo once", async () => {
+    const h = harness();
+    const all = repos(10);
+    await Promise.all([h.state.getPulls("alice", all), h.state.getPulls("bob", all), h.state.getPulls("carol", all)]);
+    expect(h.calls.pulls).toHaveLength(10);
   });
 
   it("refreshes incrementally: one search per batch of repos, details only for what changed, and closed PRs drop off", async () => {

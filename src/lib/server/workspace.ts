@@ -1,6 +1,6 @@
 import "server-only";
 import { parseConfig, type WorkspaceConfig } from "@/lib/config";
-import { registryTeams } from "./registry";
+import { registryRepos, registryTeams } from "./registry";
 
 /** The team's shared workspace from the environment (JETWALL_CONFIG JSON, or JETWALL_REPOS). */
 export function serverWorkspace(): WorkspaceConfig | null {
@@ -19,7 +19,13 @@ export function serverWorkspace(): WorkspaceConfig | null {
  * Teams always come from the shared team registry when one is configured. */
 export async function cronWorkspace(body: Record<string, unknown> | null): Promise<WorkspaceConfig | null> {
   const base = body?.config ? parseConfig({ ...(body.config as object), demoMode: false }) : serverWorkspace();
-  const shared = await registryTeams();
-  if (!shared) return base;
-  return { ...(base ?? parseConfig({ demoMode: false })), teams: shared };
+  const [shared, sharedRepos] = await Promise.all([registryTeams(), registryRepos()]);
+  if (!shared && !sharedRepos?.length) return base;
+  const ws = base ?? parseConfig({ demoMode: false });
+  return {
+    ...ws,
+    teams: shared ?? ws.teams,
+    // The instance's shared repo list (onboarded in Settings) plus any configured here.
+    repos: sharedRepos?.length ? parseConfig({ repos: [...ws.repos, ...sharedRepos] }).repos : ws.repos,
+  };
 }

@@ -227,3 +227,17 @@ export const PULL_DETAILS_QUERY = /* GraphQL */ `
   }
   ${PR_FIELDS}
 `;
+
+/**
+ * Which of these repos the token can see, and their canonical names. An inaccessible
+ * repo comes back null with a NOT_FOUND (or SAML FORBIDDEN) error for its alias.
+ */
+export function buildAccessQuery(repoCount: number): string {
+  const vars = Array.from({ length: repoCount }, (_, i) => `$o${i}: String!, $n${i}: String!`).join(", ");
+  const blocks = Array.from({ length: repoCount }, (_, i) => `r${i}: repository(owner: $o${i}, name: $n${i}) { nameWithOwner }`).join("\n    ");
+  return /* GraphQL */ `
+  query RepoAccess(${vars}) {
+    ${blocks}
+    ${RATE_LIMIT_FIELDS}
+  }`;
+}
