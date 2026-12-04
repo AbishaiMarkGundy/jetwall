@@ -32,7 +32,7 @@ export function SetupBanner() {
     {
       id: "github", title: "Connect GitHub", time: "2 minutes", cta: m.authConfigured ? "Sign in with GitHub" : "Add a token",
       body: m.authConfigured ? "Sign in so jetwall can read your pull requests." : "Set GITHUB_TOKEN or configure GitHub OAuth in .env.local.",
-      href: m.authConfigured ? "/api/auth/signin" : "/settings", done: m.signedIn || m.tokenSource !== null,
+      href: m.authConfigured ? "/signin" : "/settings", done: m.signedIn || m.tokenSource !== null,
     },
     {
       id: "repos", title: "Pick your repositories", time: "1 minute", cta: "Add repos",

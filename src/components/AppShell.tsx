@@ -99,7 +99,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Tip>
             {me.data?.signedIn ? (
               <Tip side="right" label={`Signed in as ${me.data.login ?? "GitHub user"}. Click to sign out`}>
-                <button onClick={() => void signOut({ redirectTo: "/inbox" })} className="rounded-md p-2 text-mute hover:bg-panel hover:text-clu" aria-label="Sign out">
+                <button onClick={() => void signOut({ redirectTo: "/signed-out" })} className="rounded-md p-2 text-mute hover:bg-panel hover:text-clu" aria-label="Sign out">
                   <LogOut className="size-[18px]" />
                 </button>
               </Tip>

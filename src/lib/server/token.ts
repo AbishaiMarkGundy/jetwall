@@ -1,31 +1,9 @@
 import "server-only";
-import { getToken } from "next-auth/jwt";
-import { authConfigured } from "@/auth";
+import { allowAnonymous, authConfigured, readSession } from "./session";
+
+export { readSession };
 
 export type TokenSource = "session" | "env" | null;
-
-/**
- * When GitHub OAuth is configured (team hosting), every user-facing route
- * requires a signed-in session: the shared GITHUB_TOKEN is reserved for the
- * scheduled cron routes, so anonymous visitors can't read through it.
- * Set JETWALL_ALLOW_ANONYMOUS=true to opt out.
- */
-const allowAnonymous = () => process.env.JETWALL_ALLOW_ANONYMOUS === "true";
-
-/** Read the session JWT. Behind a TLS-terminating ingress the request URL is
- * http while the cookie is the __Secure- variant, so try both names. */
-export async function readSession(req: Request) {
-  if (!authConfigured) return null;
-  for (const secureCookie of [true, false]) {
-    try {
-      const jwt = await getToken({ req, secret: process.env.AUTH_SECRET, secureCookie });
-      if (jwt) return jwt;
-    } catch {
-      // try the other cookie name
-    }
-  }
-  return null;
-}
 
 export async function resolveGitHubToken(req: Request): Promise<{ token: string | null; source: TokenSource; login: string | null }> {
   const jwt = await readSession(req);

@@ -79,8 +79,21 @@ All configuration lives in your browser (`localStorage`) or in the server enviro
 **Team defaults.** Set `JETWALL_CONFIG` (exported workspace JSON) on the server. Every teammate's browser then starts from the shared repos, teams, and sections, and the scheduled jobs use the same config.
 
 ### GitHub
-- **OAuth (recommended for teams).** Create a GitHub OAuth App with the callback `https://<host>/api/auth/callback/github`. Set `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`, and `AUTH_SECRET`. The token lives in an encrypted HTTP-only cookie and never reaches the browser. **When OAuth is configured, every user route requires sign-in.** The shared `GITHUB_TOKEN` is then used only by the scheduled jobs (opt out with `JETWALL_ALLOW_ANONYMOUS=true`).
+- **OAuth (recommended, and required for a shared instance).** Create a GitHub OAuth App with the callback `https://<host>/api/auth/callback/github`. Set `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`, and `AUTH_SECRET`. The token lives in an encrypted HTTP-only cookie and never reaches the browser. The shared `GITHUB_TOKEN` is then used only by the scheduled jobs (opt out with `JETWALL_ALLOW_ANONYMOUS=true`).
 - **`GITHUB_TOKEN` only (single user or a trusted network).** All requests use this token. Put the app behind your own access control if it isn't localhost.
+
+### Many users on one instance
+When OAuth is configured, jetwall is multi-user out of the box:
+
+1. **Automatic sign-in.** Any page visit without a session goes straight to GitHub's *Authorize jetwall* screen. There is no login form. Each person clicks **Authorize** once. After that, GitHub signs them in silently on every visit.
+2. **Their token, their view.** Every request runs with the signed-in person's own GitHub token, so they see exactly the repos and PRs *they* can access. "You", "Needs your review", and the board's *Only my PRs* filter are computed for them.
+3. **No shared state.** The server holds no user data. Sessions are stateless encrypted cookies, so any replica can serve anyone. One person signing in, signing out, or changing settings never affects anyone else.
+4. **Private caching.** API responses are sent with `Cache-Control: private, no-store` and `Vary: Cookie`, so an ingress or CDN can't serve one user's data to another.
+5. **Personal workspaces.** Each person's repos, sections, and teams are saved in their own browser, keyed by their GitHub login. A newcomer starts from the server's `JETWALL_CONFIG` if one is set. Otherwise they start from the repos they're actually involved in: open PRs they authored or were asked to review, and recent contributions.
+
+> **Why not the `gh` CLI token?** A website can't read the token that `gh auth login` stored on someone's laptop. The OAuth *Authorize* click is the browser equivalent: same GitHub identity, same permissions, approved by the user.
+>
+> **Organizations with OAuth App restrictions:** an org owner must approve the jetwall OAuth App once (*Org settings → Third-party access*). Until then, members see only that org's public repos.
 
 ### Slack
 Choose a mode under **Settings → Slack delivery**. The default is **Server env**, which uses `SLACK_BOT_TOKEN` (scopes `chat:write`, `users:read.email`) or `SLACK_WEBHOOK_URL`. Alternatively, use your own bot token or webhook. Teams can set their own channel or webhook for digests. In production, sending with the server's credentials requires a signed-in session.

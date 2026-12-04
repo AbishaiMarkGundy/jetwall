@@ -23,6 +23,7 @@ import {
   TEAM_MEMBERS_QUERY,
   MERGE_MUTATION,
   MERGED_HISTORY_QUERY,
+  MY_REPOS_QUERY,
   VIEWER_QUERY,
 } from "./queries";
 
@@ -172,4 +173,16 @@ export async function fetchTeamMembers(client: GitHubClient, githubTeam: string)
   const team = data?.organization?.team;
   if (!team) throw new Error(`Team ${githubTeam} not found or not visible to this token (needs read:org)`);
   return (team.members?.nodes ?? []).map((n: any) => n.login as string);
+}
+
+/** The signed-in user's own repos, most involved first (capped at `limit`). */
+export async function fetchMyRepos(client: GitHubClient, limit = 25): Promise<RepoSlug[]> {
+  const data = (await client(MY_REPOS_QUERY)) as any;
+  const score = new Map<string, number>();
+  const bump = (name: string | undefined, by: number) => name && score.set(name, (score.get(name) ?? 0) + by);
+  for (const n of data?.reviewRequested?.nodes ?? []) bump(n?.repository?.nameWithOwner, 3);
+  for (const n of data?.involved?.nodes ?? []) bump(n?.repository?.nameWithOwner, 2);
+  const contributed = (data?.viewer?.repositoriesContributedTo?.nodes ?? []).filter((n: any) => n && !n.isArchived);
+  contributed.forEach((n: any, i: number) => bump(n.nameWithOwner, 1 + (contributed.length - i) / contributed.length));
+  return [...score.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([r]) => r as RepoSlug);
 }

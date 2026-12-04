@@ -25,6 +25,4 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   },
 });
 
-export const authConfigured = Boolean(
-  process.env.AUTH_SECRET && process.env.AUTH_GITHUB_ID && process.env.AUTH_GITHUB_SECRET,
-);
+export { authConfigured } from "@/lib/server/session";

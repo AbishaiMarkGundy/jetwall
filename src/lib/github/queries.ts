@@ -176,3 +176,21 @@ export const TEAM_MEMBERS_QUERY = /* GraphQL */ `
     }
   }
 `;
+
+/** Repos the signed-in user is actively involved in: open PRs they authored,
+ * were asked to review, or were mentioned on, plus recent contributions. */
+export const MY_REPOS_QUERY = /* GraphQL */ `
+  query MyRepos {
+    involved: search(query: "is:pr is:open involves:@me archived:false", type: ISSUE, first: 100) {
+      nodes { ... on PullRequest { repository { nameWithOwner } } }
+    }
+    reviewRequested: search(query: "is:pr is:open review-requested:@me archived:false", type: ISSUE, first: 50) {
+      nodes { ... on PullRequest { repository { nameWithOwner } } }
+    }
+    viewer {
+      repositoriesContributedTo(first: 25, contributionTypes: [COMMIT, PULL_REQUEST, PULL_REQUEST_REVIEW], includeUserRepositories: true, orderBy: { field: PUSHED_AT, direction: DESC }) {
+        nodes { nameWithOwner isArchived }
+      }
+    }
+  }
+`;
