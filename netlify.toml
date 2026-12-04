@@ -7,3 +7,8 @@
 
 [build.environment]
   NODE_VERSION = "22"
+
+# Netlify's Next.js runtime (OpenNext). Auto-detected on Git-linked sites; declared here so
+# CLI/API upload builds use it too. Unpinned: Netlify keeps it current.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
