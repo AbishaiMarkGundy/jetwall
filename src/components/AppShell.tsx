@@ -13,6 +13,7 @@ import { cx } from "@/lib/format";
 import { ThemeMenu } from "./ui/ThemePicker";
 import { CommandPalette } from "./CommandPalette";
 import { NudgeCenter } from "./NudgeCenter";
+import { RateLimitBanner } from "./RateLimitBanner";
 import { GithubIcon, Kbd, Tip } from "./ui/primitives";
 import { withBase } from "@/lib/basePath";
 
@@ -145,6 +146,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </button>
             </div>
           )}
+          {hydrated && !config.demoMode && <RateLimitBanner />}
           <main className="min-w-0 flex-1 px-3 pt-4 pb-14 sm:px-5">{children}</main>
           <footer className="fixed right-0 bottom-0 left-16 z-30 flex h-7 items-center gap-4 border-t border-line bg-canvas/90 px-5 font-mono text-[10.5px] text-mute backdrop-blur">
             <span className="flex items-center gap-1.5">

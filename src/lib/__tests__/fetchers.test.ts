@@ -1,7 +1,7 @@
 import { GraphqlResponseError } from "@octokit/graphql";
 import { describe, expect, it } from "vitest";
-import { parseTeam } from "../config";
-import { fetchRepoMergeQueues, fetchScopedPullRequests, MAX_REPOS, parseRepos, type GitHubClient } from "../github/fetchers";
+import { parseConfig, parseTeam } from "../config";
+import { fetchRepoMergeQueues, fetchScopedPullRequests, parseRepos, type GitHubClient } from "../github/fetchers";
 import type { RepoSlug } from "../types";
 
 const repos = (n: number) => Array.from({ length: n }, (_, i) => `org/repo-${String(i).padStart(2, "0")}` as RepoSlug);
@@ -55,10 +55,11 @@ describe("EMU logins", () => {
   });
 });
 
-describe("more than 25 repos", () => {
-  it("allows up to MAX_REPOS repos", () => {
-    expect(MAX_REPOS).toBe(50);
-    expect(parseRepos(repos(60))).toHaveLength(50);
+describe("many repos", () => {
+  it("parses any number of repos: no cap, still validated and de-duplicated", () => {
+    const many = repos(300);
+    expect(parseRepos([...many, ...many, "not a repo", "a/b/c", 42])).toEqual(many);
+    expect(parseConfig({ repos: [...many, many[0], "nope"] }).repos).toEqual(many);
   });
 
   it("fetches 30 repos' pull requests one repo per request and returns all 30, in repo order", async () => {

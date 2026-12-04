@@ -9,7 +9,7 @@ import { demoPulls } from "@/lib/demo";
 import { ListEditor } from "../ui/ListEditor";
 import { TeamsSettings } from "./TeamsSettings";
 import { cx } from "@/lib/format";
-import { DEFAULT_SLA, LOGIN_RE, MAX_REPOS, type MergeMethod, type SlaRules } from "@/lib/config";
+import { DEFAULT_SLA, LOGIN_RE, type MergeMethod, type SlaRules } from "@/lib/config";
 import { applyTeamPreferences, dueNudges, NUDGE_LABEL } from "@/lib/nudges";
 import { Button, Pill } from "../ui/primitives";
 import { useToast } from "../ui/Toast";
@@ -115,8 +115,8 @@ export function SettingsView() {
         </label>
       </Card>
 
-      <Card id="repos" title="Repositories" hint={`owner/repo, one or more (comma or space separated). Up to ${MAX_REPOS}.`}>
-        <ListEditor items={config.repos} onChange={(repos) => update({ repos })} placeholder="acme/api acme/web" validate={(s) => REPO_RE.test(s)} />
+      <Card id="repos" title="Repositories" hint="owner/repo. No limit: paste a list, one per line (commas and spaces work too). Invalid lines stay in the box.">
+        <ListEditor multiline items={config.repos} onChange={(repos) => update({ repos })} placeholder={"acme/api\nacme/web"} validate={(s) => REPO_RE.test(s)} />
       </Card>
 
       <Card id="groups" title="Repo Groups" hint="Named subsets of your repositories for the Repo Groups scope.">
