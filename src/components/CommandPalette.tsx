@@ -14,6 +14,7 @@ import { isReadyToLand } from "@/lib/triage";
 import { useOpenNudge } from "./NudgeCenter";
 import { Kbd } from "./ui/primitives";
 import { useToast } from "./ui/Toast";
+import { DEMO_ONLY } from "@/lib/demoOnly";
 
 interface Command {
   id: string;
@@ -69,13 +70,13 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         keywords: "appearance color dark light colorblind protanopia deuteranopia material", icon: <Palette className="size-4" />, run: () => setTheme(t.id),
       })),
       { id: "theme-system", group: "Theme", label: "Theme: Match system", hint: theme === "system" ? "current" : undefined, keywords: "appearance os auto", icon: <Monitor className="size-4" />, run: () => setTheme("system") },
-      {
+      ...(DEMO_ONLY ? [] : [{
         id: "demo",
         group: "Workspace",
         label: config.demoMode ? "Turn off Demo Mode" : "Turn on Demo Mode",
         icon: <FlaskConical className="size-4" />,
         run: () => update({ demoMode: !config.demoMode }),
-      },
+      }]),
     ];
 
     const data = pulls.data;

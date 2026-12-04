@@ -11,6 +11,7 @@ import { buildNudgeMessage } from "@/lib/slack/blocks";
 import { Avatar, Button, Kbd, Pill } from "./ui/primitives";
 import { useToast } from "./ui/Toast";
 import { withBase } from "@/lib/basePath";
+import { DEMO_ONLY } from "@/lib/demoOnly";
 
 const NudgeCtx = createContext<(n: Nudge | null) => void>(() => {});
 export const useOpenNudge = () => useContext(NudgeCtx);
@@ -103,6 +104,12 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
     if (!nudge || sending) return;
     setSending(true);
     try {
+      if (DEMO_ONLY) {
+        toast({ tone: "info", title: "Demo: preview only", body: "This hosted demo never sends anything to Slack." });
+        recordNudge(key);
+        setNudge(null);
+        return;
+      }
       const res = await fetch(withBase("/api/slack/nudge"), {
         method: "POST",
         headers: { "content-type": "application/json" },

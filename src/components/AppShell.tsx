@@ -16,6 +16,7 @@ import { NudgeCenter } from "./NudgeCenter";
 import { RateLimitBanner } from "./RateLimitBanner";
 import { GithubIcon, Kbd, Tip } from "./ui/primitives";
 import { withBase } from "@/lib/basePath";
+import { DEMO_ONLY } from "@/lib/demoOnly";
 
 const NAV = [
   { href: "/inbox", label: "Inbox", icon: Inbox, key: "i" },
@@ -141,9 +142,15 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span>
                 <b>Demo Mode</b> · sample data across 3 repos. Actions change local state only; nothing reaches GitHub or Slack.
               </span>
-              <button onClick={() => update({ demoMode: false })} className="ml-auto underline-offset-2 hover:underline">
-                Connect real repos →
-              </button>
+              {DEMO_ONLY ? (
+                <a href="https://github.com/AbishaiMarkGundy/jetwall" className="ml-auto underline-offset-2 hover:underline">
+                  Get jetwall on GitHub →
+                </a>
+              ) : (
+                <button onClick={() => update({ demoMode: false })} className="ml-auto underline-offset-2 hover:underline">
+                  Connect real repos →
+                </button>
+              )}
             </div>
           )}
           {hydrated && !config.demoMode && <RateLimitBanner />}

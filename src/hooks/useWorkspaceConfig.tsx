@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { DEMO_TEAMS } from "@/lib/demo";
 import type { TeamRegistryPayload } from "@/lib/teamRegistry";
 import { withBase } from "@/lib/basePath";
+import { DEMO_ONLY } from "@/lib/demoOnly";
 
 const CONFIG_KEY = "jetwall:config:v1";
 const NUDGE_LOG_KEY = "jetwall:nudge-log:v1";
@@ -26,6 +27,7 @@ const scoped = (key: string, login: string | null) => (login ? `${key}:${login.t
 /** First visit with no saved workspace: the team's server defaults if any,
  * otherwise (signed in) the repos this user is actually involved in. */
 async function seedConfig(login: string | null): Promise<{ config: WorkspaceConfig; fromServer: boolean } | null> {
+  if (DEMO_ONLY) return null;
   const server = await fetch(withBase("/api/config")).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (server?.config) return { config: parseConfig(server.config), fromServer: true };
   if (!login) return null;
@@ -150,6 +152,7 @@ export function WorkspaceConfigProvider({ children }: { children: ReactNode }) {
   const registryQuery = useQuery<TeamRegistryPayload | null>({
     queryKey: ["team-registry"],
     queryFn: async () => {
+      if (DEMO_ONLY) return null;
       const r = await fetch(withBase("/api/teams"));
       return r.ok ? r.json() : null;
     },

@@ -14,6 +14,7 @@ import { applyTeamPreferences, dueNudges, NUDGE_LABEL } from "@/lib/nudges";
 import { Button, Pill } from "../ui/primitives";
 import { useToast } from "../ui/Toast";
 import { withBase } from "@/lib/basePath";
+import { DEMO_ONLY } from "@/lib/demoOnly";
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
@@ -101,6 +102,11 @@ export function SettingsView() {
         <ThemePicker />
       </Card>
 
+      {DEMO_ONLY ? (
+        <Card title="Demo Mode" hint="This hosted copy of jetwall only shows sample data. It never connects to GitHub or Slack.">
+          <p className="flex items-center gap-2 text-xs"><FlaskConical className="size-3.5 text-clu" /> Always on. To use your own repos, run jetwall yourself: <a className="text-clu underline-offset-2 hover:underline" href="https://github.com/AbishaiMarkGundy/jetwall">github.com/AbishaiMarkGundy/jetwall</a></p>
+        </Card>
+      ) : (
       <Card title="Demo Mode" hint="Sample repos, an active merge train and 30 days of team analytics. No tokens needed.">
         <label className="flex cursor-pointer items-center gap-3 text-xs">
           <button role="switch" aria-checked={config.demoMode} onClick={() => update({ demoMode: !config.demoMode })}
@@ -114,6 +120,7 @@ export function SettingsView() {
           </span>
         </label>
       </Card>
+      )}
 
       <Card id="repos" title="Repositories" hint="owner/repo. No limit: paste a list, one per line (commas and spaces work too). Invalid lines stay in the box.">
         <ListEditor multiline items={config.repos} onChange={(repos) => update({ repos })} placeholder={"acme/api\nacme/web"} validate={(s) => REPO_RE.test(s)} />

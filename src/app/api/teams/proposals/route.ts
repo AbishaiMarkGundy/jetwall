@@ -2,9 +2,11 @@ import { resolveActor } from "@/lib/server/actor";
 import { parseIncomingTeam } from "@/lib/teamRegistry";
 import { readRegistry, registryBackend } from "@/lib/server/registry";
 import { errorResponse, unauthorized } from "@/lib/server/token";
+import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
 /** Propose a team change: { kind, team, note?, apply? }. `apply` saves directly (approvers, file store). */
 export async function POST(req: Request) {
+  if (DEMO_ONLY) return demoOnlyResponse();
   const actor = await resolveActor(req);
   if (!actor) return unauthorized();
   const backend = registryBackend();

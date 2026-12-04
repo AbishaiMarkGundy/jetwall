@@ -2,6 +2,7 @@ import { LOGIN_RE, parseConfig } from "@/lib/config";
 import type { Nudge, NudgeKind } from "@/lib/nudges";
 import { resolveGitHubToken } from "@/lib/server/token";
 import { deliverNudge, resolveSlackTarget } from "@/lib/slack/send";
+import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
 const KINDS = new Set<NudgeKind>(["STALE_PR", "UNADDRESSED_COMMENTS", "REVIEWER_FOLLOW_UP", "QUEUE_BLOCKER"]);
 // A GitHub login (see LOGIN_RE), optionally an app's "[bot]" account.
@@ -47,6 +48,7 @@ function parseNudge(raw: unknown): Nudge | null {
 }
 
 export async function POST(req: Request) {
+  if (DEMO_ONLY) return demoOnlyResponse();
   const body = await req.json().catch(() => null);
   const nudge = parseNudge(body?.nudge);
   if (!nudge) return Response.json({ error: "Invalid nudge payload" }, { status: 400 });
