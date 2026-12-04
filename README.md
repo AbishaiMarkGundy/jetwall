@@ -135,6 +135,9 @@ All configuration lives in your browser (`localStorage`) or in the server enviro
 ### GitHub
 - **OAuth (recommended, and required for a shared instance).** Create a GitHub OAuth App with the callback `https://<host>/api/auth/callback/github`. Set `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`, and `JETWALL_AUTH_SECRET` (the old name `AUTH_SECRET` still works). The token lives in an encrypted HTTP-only cookie and never reaches the browser. The shared `GITHUB_TOKEN` is then used only by the scheduled jobs (opt out with `JETWALL_ALLOW_ANONYMOUS=true`).
 - **Connect with gh (no OAuth app to register).** Set `JETWALL_AUTH_SECRET` and `JETWALL_TOKEN_LOGIN=true`. Users open `/connect` and run the one command it shows, for example `open "https://<host>/connect#token=$(gh auth token)"` on macOS. The token travels in the URL fragment (never sent to servers), is wiped from browser history, is checked with GitHub, and after a "Continue as @login" click is stored only in that user's encrypted session cookie. Needs the `repo` and `read:org` scopes, which `gh` has by default. Can be combined with OAuth.
+
+  ![The /connect page: one command signs you in with your gh login](docs/screenshots/connect.png)
+
 - **`GITHUB_TOKEN` only (single user or a trusted network).** All requests use this token. Put the app behind your own access control if it isn't localhost.
 
 ### Shared teams that survive restarts
