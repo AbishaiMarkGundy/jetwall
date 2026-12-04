@@ -30,7 +30,7 @@ export function SetupBanner() {
   const m = me.data;
   const steps: Step[] = [
     {
-      id: "github", title: "Connect GitHub", time: "2 minutes", cta: m.authConfigured ? "Sign in with GitHub" : "Add a token",
+      id: "github", title: "Connect GitHub", time: "2 minutes", cta: m.oauthConfigured ? "Sign in with GitHub" : m.authConfigured ? "Connect with gh" : "Add a token",
       body: m.authConfigured ? "Sign in so jetwall can read your pull requests." : "Set GITHUB_TOKEN or configure GitHub OAuth in .env.local.",
       href: m.authConfigured ? "/signin" : "/settings", done: m.signedIn || m.tokenSource !== null,
     },

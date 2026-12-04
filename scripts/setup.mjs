@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Cross-platform first-run setup (macOS, Windows, Linux): creates .env.local
-// from .env.example with a freshly generated AUTH_SECRET. Safe to re-run: an
+// from .env.example with a freshly generated JETWALL_AUTH_SECRET. Safe to re-run: an
 // existing .env.local is never overwritten.
 //
 //   npm run setup
@@ -24,8 +24,8 @@ if (existsSync(target)) {
 } else {
   copyFileSync(example, target);
   const secret = randomBytes(32).toString("base64");
-  writeFileSync(target, readFileSync(target, "utf8").replace(/^AUTH_SECRET=.*$/m, `AUTH_SECRET=${secret}`));
-  console.log("✓ Created .env.local with a generated AUTH_SECRET.");
+  writeFileSync(target, readFileSync(target, "utf8").replace(/^JETWALL_AUTH_SECRET=.*$/m, `JETWALL_AUTH_SECRET=${secret}`));
+  console.log("✓ Created .env.local with a generated JETWALL_AUTH_SECRET.");
 }
 
 console.log(`

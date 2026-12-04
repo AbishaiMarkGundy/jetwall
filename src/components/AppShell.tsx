@@ -116,9 +116,15 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <LogOut className="size-[18px]" />
                 </button>
               </Tip>
-            ) : me.data?.authConfigured ? (
+            ) : me.data?.oauthConfigured ? (
               <Tip side="right" label="Sign in with GitHub">
                 <button onClick={() => void signIn("github", { redirectTo: pathname })} className="rounded-md p-2 text-wall hover:bg-wall/10" aria-label="Sign in with GitHub">
+                  <GithubIcon className="size-[18px]" />
+                </button>
+              </Tip>
+            ) : me.data?.authConfigured ? (
+              <Tip side="right" label="Connect with gh">
+                <button onClick={() => router.push(`/connect?callbackUrl=${encodeURIComponent(pathname)}`)} className="rounded-md p-2 text-wall hover:bg-wall/10" aria-label="Connect with gh">
                   <GithubIcon className="size-[18px]" />
                 </button>
               </Tip>

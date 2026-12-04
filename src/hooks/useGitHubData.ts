@@ -23,6 +23,7 @@ async function post<T>(url: string, body: unknown): Promise<T> {
 
 export interface Me {
   authConfigured: boolean;
+  oauthConfigured: boolean;
   signedIn: boolean;
   login: string | null;
   tokenSource: "session" | "env" | null;
