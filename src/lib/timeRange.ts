@@ -15,6 +15,8 @@ export interface TimeRange {
   live: boolean;
   /** Canonical expression to store and re-parse later. */
   expr: string;
+  /** Relative range in days, weeks or months: resolved ranges start at local midnight. */
+  wholeDays?: boolean;
 }
 
 export interface Preset {
@@ -171,7 +173,7 @@ export function parsePoint(raw: string, now: number): Point | null {
 
 function relative(n: number, unit: string, ms: number, now: number, expr: string): TimeRange {
   const from = ms ? now - n * ms : addMonths(now, -n);
-  return { from, to: now, label: `Past ${n} ${unit}${n === 1 ? "" : "s"}`, live: true, expr };
+  return { from, to: now, label: `Past ${n} ${unit}${n === 1 ? "" : "s"}`, live: true, expr, wholeDays: !ms || ms >= DAY };
 }
 
 /** Parse anything the picker accepts. Returns null when it can't be understood. */
@@ -277,3 +279,50 @@ export function zoneLabel(now: number) {
   const mm = String(Math.abs(off) % 60).padStart(2, "0");
   return `UTC${sign}${hh}:${mm} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`;
 }
+
+// --- Resolved ranges ------------------------------------------------------------
+// A relative range ("Past 3 Weeks") is resolved to fixed dates once, when it's
+// picked, refreshed, or the page loads, and those dates are what gets queried. Time
+// passing never changes them, so the data (and the cache key) stay put.
+
+/** A range resolved to fixed dates. `at`: when it was resolved. */
+export type ResolvedRange = TimeRange & { at: number };
+
+/** What's remembered in prefs: the expression picked, plus the dates it resolved to. */
+export interface StoredRange {
+  preset: string;
+  from: number;
+  to: number;
+}
+
+/** Resolves `expr` at `now`: to = now and, for day/week/month ranges, from snapped to local midnight. */
+export function resolveRange(expr: string, now: number): ResolvedRange | null {
+  const r = parseRange(expr, now);
+  if (!r) return null;
+  return { ...r, from: r.live && r.wholeDays ? startOfDay(r.from) : r.from, at: now };
+}
+
+export const storeRange = (r: ResolvedRange): StoredRange => ({ preset: r.expr, from: r.from, to: r.to });
+
+/**
+ * On page load: a relative range is resolved again (to = now); a fixed one keeps
+ * the dates it was stored with. Older prefs stored only the expression.
+ */
+export function restoreRange(stored: StoredRange | string | undefined | null, now: number): ResolvedRange {
+  const preset = typeof stored === "string" ? stored : stored?.preset;
+  const r = (preset && resolveRange(preset, now)) || resolveRange(DEFAULT_RANGE, now)!;
+  if (r.live || typeof stored !== "object" || !stored || !(stored.to > stored.from) || (r.from === stored.from && r.to === stored.to)) return r;
+  return { from: stored.from, to: stored.to, label: fmtRange(stored.from, stored.to, now), live: false, expr: fixedExpr(stored.from, stored.to), at: now };
+}
+
+/** "Nov 13 – Dec 4": the days a range touches, ignoring times. */
+export function fmtDates(from: number, to: number, now: number): string {
+  const last = to === startOfDay(to) && to > from ? to - 1 : to;
+  const withYear = new Date(from).getFullYear() !== new Date(now).getFullYear() || new Date(last).getFullYear() !== new Date(now).getFullYear();
+  const a = fmtPoint(from, false, withYear);
+  const b = fmtPoint(last, false, withYear);
+  return a === b ? a : `${a} – ${b}`;
+}
+
+/** Picker label: "Past 3 Weeks · Nov 13 – Dec 4" for relative ranges, the dates themselves otherwise. */
+export const rangeTitle = (r: ResolvedRange) => (r.live ? `${r.label} · ${fmtDates(r.from, r.to, r.at)}` : r.label);

@@ -4,9 +4,17 @@ import { Gauge, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useGitHubStatus } from "@/hooks/useGitHubData";
 import { isRateLimitLow } from "@/lib/rateLimit";
+import type { GitHubFeature } from "@/lib/types";
 
 /** `now` is read only when there's a refusal on record (never during prerender). */
 const stillLimited = (until: number | null, now?: number) => until !== null && until > (now ?? Date.now());
+
+/** What each feature is called in the banner. */
+const FEATURE: Record<GitHubFeature, string> = {
+  pulls: "Refreshing pull requests",
+  queues: "Refreshing merge queues",
+  history: "Loading merge history (Insights)",
+};
 
 const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -15,7 +23,7 @@ const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit"
  * budget (auto-refresh paused), or a cold start still loading repos.
  */
 export function RateLimitBanner() {
-  const { rateLimit: rl, limitedUntil, pending } = useGitHubStatus();
+  const { rateLimit: rl, limitedUntil, pending, limitedBy } = useGitHubStatus();
   // Bumped when a limit lifts to re-render; undefined means "now" (read only when there's a reading).
   const [now, setNow] = useState<number | undefined>(undefined);
   const resetAt = rl ? Date.parse(rl.resetAt) : NaN;
@@ -34,7 +42,10 @@ export function RateLimitBanner() {
         <Gauge className="size-3.5" />
         <span>
           <b>GitHub rate limit hit – showing cached data, resumes at {hhmm(limitedUntil)}</b>
-          <span className="text-sub"> · jetwall won&apos;t call GitHub until then.</span>
+          <span className="text-sub">
+            {" · "}
+            {limitedBy && `${FEATURE[limitedBy]} hit it. `}jetwall won&apos;t call GitHub until then.
+          </span>
         </span>
       </div>
     );

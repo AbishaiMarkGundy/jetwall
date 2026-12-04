@@ -163,6 +163,8 @@ export interface PullsPayload {
   rateLimited?: boolean;
   /** ISO time the server will call GitHub again. */
   resumesAt?: string | null;
+  /** Which feature's GitHub call was refused, when `rateLimited`. */
+  limitedBy?: GitHubFeature | null;
 }
 
 export interface QueuesPayload {
@@ -174,10 +176,21 @@ export interface QueuesPayload {
   rateLimited?: boolean;
   /** ISO time the server will call GitHub again. */
   resumesAt?: string | null;
+  /** Which feature's GitHub call was refused, when `rateLimited`. */
+  limitedBy?: GitHubFeature | null;
 }
+
+/** The parts of jetwall that call GitHub, for naming the one that hit a rate limit. */
+export type GitHubFeature = "pulls" | "queues" | "history";
 
 export interface HistoryPayload {
   merged: MergedPullRequest[];
+  /** Repos whose history for this range didn't load (yet): retried on the next request. */
+  missingRepos?: string[];
+  /** ISO time a retry of `missingRepos` is expected to succeed. */
+  retryAt?: string | null;
+  /** Requested repos this user's token can't see: left out. */
+  hidden?: number;
   errors: string[];
   /** Latest GitHub GraphQL budget seen for this token (null when no call was made). */
   rateLimit?: RateLimit | null;
@@ -185,6 +198,8 @@ export interface HistoryPayload {
   rateLimited?: boolean;
   /** ISO time the server will call GitHub again. */
   resumesAt?: string | null;
+  /** Which feature's GitHub call was refused, when `rateLimited`. */
+  limitedBy?: GitHubFeature | null;
 }
 
 /** GET/POST /api/repos: the instance's shared repo list, as this user sees it. */

@@ -24,8 +24,15 @@
 //   minute; the rest are reported as `pending` and load on later polls.
 // - The viewer never fails a response: the last one we had is reused, or it's null.
 //
+// - Merged history (Insights, Board): merged PRs never change, so each repo keeps its
+//   merged PRs plus the window they cover, shared across users (gated by the same
+//   access check). A request searches only what isn't covered yet, usually just
+//   "merged since we last looked", many repos per search, paced per token
+//   (HISTORY_SEARCHES_PER_MINUTE, HISTORY_SEARCH_CONCURRENCY in flight). Repos that
+//   didn't load come back in `missingRepos` and are retried on the next request.
+//
 // Per-token state (keyed by sha256(token), never the token itself): viewer, access,
-// rate-limit budget and back-off, full-fetch allowance.
+// rate-limit budget and back-off, full-fetch allowance, search pacing.
 // State lives in memory per server process (with several replicas, each keeps its own).
 import { createHash } from "node:crypto";
 import {
@@ -37,13 +44,15 @@ import {
   fetchRepoPulls,
   fetchViewer,
   searchChangedPulls,
+  searchMergedBatch,
   viewerError,
   type GitHubClient,
   type RateLimitedError,
 } from "../github/fetchers";
 import { applyPullChanges, volatilePullIds, type PullChange, type RepoSnapshot } from "../github/incremental";
+import { createPacer, historySearches, planCoverage, type Pacer, type Window } from "../github/history";
 import { isRateLimitLow, mergeRateLimit, type RateLimit } from "../rateLimit";
-import type { PullsPayload, QueuesPayload, RepoMergeQueue, RepoSlug, Viewer } from "../types";
+import type { GitHubFeature, HistoryPayload, MergedPullRequest, PullsPayload, QueuesPayload, RepoMergeQueue, RepoSlug, Viewer } from "../types";
 
 export const REPO_TTL_MS = 60_000;
 /** Search lags writes a little; look back this much further than the last fetch. */
@@ -66,6 +75,19 @@ export const REPO_RETRY_MAX_MS = 15 * 60_000;
 /** How long a token's access to a repo is remembered: seen / not seen. */
 export const ACCESS_TTL_MS = 30 * 60_000;
 export const NO_ACCESS_TTL_MS = 10 * 60_000;
+/** Merged-history search calls (each page counts) per token per rolling minute, and in flight at once. */
+export const HISTORY_SEARCHES_PER_MINUTE = 20;
+export const HISTORY_SEARCH_CONCURRENCY = 2;
+/** A history search that would wait longer than this for a pacing slot is left for the next request. */
+export const HISTORY_MAX_WAIT_MS = 15_000;
+/** A history request starts no new searches after this long; the rest load on the next one. */
+export const HISTORY_REQUEST_BUDGET_MS = 20_000;
+/** Retry repos left over by pacing or the request budget this soon. */
+export const HISTORY_PACED_RETRY_MS = 10_000;
+/** Within this long of a repo's last history check, "merged since then" isn't searched again. */
+export const HISTORY_TTL_MS = 60_000;
+/** When to retry repos whose history search failed (not rate limits: those wait out the back-off). */
+export const HISTORY_RETRY_MS = 60_000;
 
 interface RepoEntry {
   snap: RepoSnapshot | null;
@@ -78,6 +100,16 @@ interface RepoEntry {
   /** Consecutive failed full fetches, and when to try again. */
   failures: number;
   retryAt: number;
+}
+
+interface HistoryEntry {
+  /** Merged PRs by id, all inside `covered`. */
+  merged: Map<string, MergedPullRequest>;
+  /** The window every merged PR of this repo is known for. */
+  covered: Window;
+  /** When it was last searched. */
+  checkedAt: number;
+  usedAt: number;
 }
 
 interface QueueEntry {
@@ -93,6 +125,10 @@ interface TokenState {
   rateLimit: RateLimit | null;
   /** No GitHub calls for this token before this time (GitHub rate-limited us). */
   backoffUntil: number;
+  /** The feature whose call GitHub refused. */
+  backoffBy: GitHubFeature | null;
+  /** Paces this token's merged-history searches. */
+  pacer: Pacer;
   /** Start times of recent full repo fetches, for FULL_FETCHES_PER_MINUTE. */
   fullLog: number[];
   usedAt: number;
@@ -117,8 +153,17 @@ export function fullRefreshAfter(repo: RepoSlug): number {
   return FULL_REFRESH_MS + (h % 1000) * (FULL_REFRESH_MS / 2000);
 }
 
-export function createGitHubState(deps: { now?: () => number; clientFor?: (token: string) => GitHubClient; fullFetchesPerMinute?: number } = {}) {
+export function createGitHubState(
+  deps: {
+    now?: () => number;
+    clientFor?: (token: string) => GitHubClient;
+    fullFetchesPerMinute?: number;
+    /** Waits for a pacing slot; tests pass one that advances their clock. */
+    sleep?: (ms: number) => Promise<void>;
+  } = {},
+) {
   const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const fullPerMinute = deps.fullFetchesPerMinute ?? FULL_FETCHES_PER_MINUTE;
   const clientFor = deps.clientFor ?? createGitHubClient;
   const states = new Map<string, TokenState>();
@@ -127,11 +172,14 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
   const queueEntries = new Map<string, QueueEntry>();
   /** Repos being refreshed right now (by any user): others wait instead of fetching again. */
   const repoInflight = new Map<string, Promise<void>>();
+  const historyEntries = new Map<string, HistoryEntry>();
+  const historyInflight = new Map<string, Promise<void>>();
 
   function sweep(t: number) {
     for (const [k, s] of states) if (t - s.usedAt > IDLE_EVICT_MS && !s.inflight.size && t >= s.backoffUntil) states.delete(k);
     for (const [r, e] of repoEntries) if (t - e.usedAt > IDLE_EVICT_MS && !repoInflight.has(r)) repoEntries.delete(r);
     for (const [r, e] of queueEntries) if (t - e.usedAt > IDLE_EVICT_MS) queueEntries.delete(r);
+    for (const [r, e] of historyEntries) if (t - e.usedAt > IDLE_EVICT_MS && !historyInflight.has(r)) historyEntries.delete(r);
     while (states.size > MAX_TOKENS) {
       let oldest: string | null = null;
       for (const [k, s] of states) if (!oldest || s.usedAt < states.get(oldest)!.usedAt) oldest = k;
@@ -145,7 +193,17 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
     const k = hashToken(token);
     let s = states.get(k);
     if (!s) {
-      s = { access: new Map(), viewer: null, rateLimit: null, backoffUntil: 0, fullLog: [], usedAt: t, inflight: new Map() };
+      s = {
+        access: new Map(),
+        viewer: null,
+        rateLimit: null,
+        backoffUntil: 0,
+        backoffBy: null,
+        pacer: createPacer({ perMinute: HISTORY_SEARCHES_PER_MINUTE, concurrency: HISTORY_SEARCH_CONCURRENCY, now, sleep }),
+        fullLog: [],
+        usedAt: t,
+        inflight: new Map(),
+      };
       states.set(k, s);
     }
     s.usedAt = t;
@@ -168,10 +226,11 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
   };
 
   /** GitHub refused a call for rate-limit reasons: stop calling it for this token until the limit clears. */
-  function backOff(s: TokenState, err: RateLimitedError | null | undefined) {
+  function backOff(s: TokenState, err: RateLimitedError | null | undefined, feature: GitHubFeature) {
     if (!err) return;
     const t = now();
     const until = Math.max(t + MIN_BACKOFF_MS, err.retryAfterMs !== null ? t + err.retryAfterMs : 0, err.resetAt ?? 0);
+    if (t >= s.backoffUntil) s.backoffBy = feature;
     s.backoffUntil = Math.max(s.backoffUntil, Math.min(until, t + MAX_BACKOFF_MS));
   }
 
@@ -195,7 +254,7 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
       if (statusOf(err) === 401) throw err; // bad token: the client signs in again
       const limited = asRateLimited(err);
       if (limited) {
-        backOff(s, limited); // the rate-limit banner explains a missing viewer
+        backOff(s, limited, "pulls"); // the rate-limit banner explains a missing viewer
         return { viewer: cached?.value ?? null };
       }
       return cached ? { viewer: cached.value } : { viewer: null, error: viewerError(err) };
@@ -206,7 +265,7 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
    * The canonical names of `repos` this token can see, checking (and remembering)
    * access it hasn't checked lately. `unknown`: couldn't be checked yet.
    */
-  async function ensureAccess(s: TokenState, client: GitHubClient, repos: readonly RepoSlug[]) {
+  async function ensureAccess(s: TokenState, client: GitHubClient, repos: readonly RepoSlug[], feature: GitHubFeature) {
     const t = now();
     const stale = repos.filter((r) => {
       const a = s.access.get(rk(r));
@@ -215,7 +274,7 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
     if (stale.length && !backingOff(s)) {
       const res = await fetchRepoAccess(client, stale);
       noteRate(s, res.rateLimit);
-      backOff(s, res.rateLimited);
+      backOff(s, res.rateLimited, feature);
       for (const [repo, canonical] of res.canonical) s.access.set(rk(repo), { repo: canonical, at: t });
     }
     const visible: RepoSlug[] = [];
@@ -299,7 +358,7 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
         const since = Math.min(...incremental.map((r) => repoEntries.get(rk(r))!.fetchedAt)) - SEARCH_SKEW_MS;
         const found = await searchChangedPulls(client, incremental, since);
         noteRate(s, found.rateLimit);
-        backOff(s, found.rateLimited);
+        backOff(s, found.rateLimited, "pulls");
         errors.push(...found.errors);
         // Overflowing or failed searches need a full fetch, if the allowance has room; otherwise they wait.
         const needFull = incremental.filter((r) => found.needFull.has(r));
@@ -315,7 +374,7 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
         if (complete && ids.size) {
           const res = await fetchPullDetails(client, [...ids], updatable);
           noteRate(s, res.rateLimit);
-          backOff(s, res.rateLimited);
+          backOff(s, res.rateLimited, "pulls");
           errors.push(...res.errors);
           for (const [id, d] of res.details) changes.set(id, d);
           complete = !res.rateLimited;
@@ -334,7 +393,7 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
         s.fullLog.push(...full.map(() => t));
         const res = await fetchRepoPulls(client, full);
         noteRate(s, res.rateLimit);
-        backOff(s, res.rateLimited);
+        backOff(s, res.rateLimited, "pulls");
         full.forEach((repo, i) => {
           // Refused for rate limits (or never started): leave it as it was; it's retried after the back-off.
           if (!res.limitedAt[i]) recordFull(repo, t, res.byRepo[i], res.errorsByRepo[i] ?? []);
@@ -349,6 +408,7 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
   }
 
   const resumesAt = (s: TokenState) => (backingOff(s) ? new Date(s.backoffUntil).toISOString() : null);
+  const limitedBy = (s: TokenState) => (backingOff(s) ? s.backoffBy : null);
 
   async function getPulls(token: string, repos: RepoSlug[], opts: FetchOptions = {}): Promise<PullsPayload> {
     const s = stateFor(token);
@@ -357,7 +417,7 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
     const { errors, viewer, access } = await singleFlight(s, `pulls:${force}:${key(repos)}`, async () => {
       const [v, refreshed] = await Promise.all([
         viewerFor(s, client, repos),
-        ensureAccess(s, client, repos).then(async (access) => ({ access, errors: await refreshPulls(s, client, access.visible, force) })),
+        ensureAccess(s, client, repos, "pulls").then(async (access) => ({ access, errors: await refreshPulls(s, client, access.visible, force) })),
       ]);
       return { viewer: v.viewer, access: refreshed.access, errors: v.error ? [...refreshed.errors, v.error] : refreshed.errors };
     });
@@ -374,6 +434,7 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
       rateLimit: s.rateLimit,
       rateLimited: backingOff(s),
       resumesAt: resumesAt(s),
+      limitedBy: limitedBy(s),
     };
   }
 
@@ -382,7 +443,7 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
     const force = !!opts.force;
     const client = clientFor(token);
     const { errors, visible } = await singleFlight(s, `queues:${force}:${key(repos)}`, async () => {
-      const { visible } = await ensureAccess(s, client, repos);
+      const { visible } = await ensureAccess(s, client, repos, "queues");
       const t = now();
       if (backingOff(s)) return { errors: [], visible };
       const guard = !force && lowBudget(s);
@@ -396,7 +457,7 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
       if (!due.length) return { errors: [], visible };
       const res = await fetchRepoMergeQueues(client, due);
       noteRate(s, res.rateLimit);
-      backOff(s, res.rateLimitedError);
+      backOff(s, res.rateLimitedError, "queues");
       for (const queue of res.queues) queueEntries.set(rk(queue.repo), { queue, fetchedAt: t, usedAt: t });
       return { errors: res.errors, visible };
     });
@@ -407,18 +468,172 @@ export function createGitHubState(deps: { now?: () => number; clientFor?: (token
       e.usedAt = t;
       return [e.queue];
     });
-    return { queues, errors, rateLimit: s.rateLimit, rateLimited: backingOff(s), resumesAt: resumesAt(s) };
+    return { queues, errors, rateLimit: s.rateLimit, rateLimited: backingOff(s), resumesAt: resumesAt(s), limitedBy: limitedBy(s) };
+  }
+
+  /**
+   * Brings the shared history of `repos` (canonical, visible to this token) up to
+   * `want`, searching only what isn't covered. Returns the repos it couldn't load.
+   * Repos another request is already searching are waited for, then filled in a
+   * second round if that didn't cover them.
+   */
+  async function fillHistory(
+    s: TokenState,
+    client: GitHubClient,
+    repos: RepoSlug[],
+    want: Window,
+    ctx: { errors: string[]; deadline: number; cutShort: boolean },
+    round = 0,
+  ): Promise<Set<string>> {
+    const { errors } = ctx;
+    const missing = new Set<string>();
+    const busy = repos.filter((r) => historyInflight.has(rk(r)));
+    const t = now();
+
+    // What each free repo still needs. The tail just checked by someone else isn't searched again.
+    const plans = new Map<RepoSlug, { target: Window; gaps: Window[] }>();
+    for (const repo of repos) {
+      if (historyInflight.has(rk(repo))) continue;
+      const e = historyEntries.get(rk(repo));
+      let w = want;
+      if (e && t - e.checkedAt < HISTORY_TTL_MS && w.from < e.covered.to && w.to > e.covered.to) w = { from: w.from, to: e.covered.to };
+      const plan = planCoverage(e?.covered ?? null, w);
+      if (plan.gaps.length) plans.set(repo, plan);
+    }
+
+    // One batch of searches per distinct gap (usually every repo shares the same one).
+    const byGap = new Map<string, { window: Window; repos: RepoSlug[] }>();
+    for (const [repo, { gaps }] of plans) {
+      for (const g of gaps) {
+        const k = `${g.from}:${g.to}`;
+        if (!byGap.has(k)) byGap.set(k, { window: g, repos: [] });
+        byGap.get(k)!.repos.push(repo);
+      }
+    }
+    const queue: { repos: RepoSlug[]; window: Window }[] = [...byGap.values()].flatMap((g) => historySearches(g.repos, g.window));
+    const found = new Map<string, MergedPullRequest[]>();
+    const failed = new Set<string>();
+    const fail = (rs: readonly RepoSlug[]) => rs.forEach((r) => failed.add(rk(r)));
+
+    let done!: () => void;
+    const claim = new Promise<void>((resolve) => (done = resolve));
+    for (const r of plans.keys()) historyInflight.set(rk(r), claim);
+    try {
+      let stop = false;
+      const worker = async () => {
+        while (queue.length && !stop) {
+          if (backingOff(s)) break;
+          if (now() >= ctx.deadline || s.pacer.waitMs() > HISTORY_MAX_WAIT_MS) {
+            ctx.cutShort = true;
+            break;
+          }
+          const item = queue.shift()!;
+          try {
+            const res = await searchMergedBatch(client, s.pacer, item.repos, item.window);
+            noteRate(s, res.rateLimit);
+            errors.push(...res.errors);
+            if (res.split) queue.unshift(...res.split);
+            else if (!res.ok) fail(item.repos);
+            else for (const m of res.merged) found.set(rk(m.repo), [...(found.get(rk(m.repo)) ?? []), m]);
+          } catch (err) {
+            fail(item.repos);
+            const limited = asRateLimited(err);
+            if (limited) {
+              backOff(s, limited, "history");
+              stop = true;
+            } else if (statusOf(err) >= 500) {
+              errors.push(`GitHub couldn't search merged PRs for ${item.repos.join(", ")} (HTTP ${statusOf(err)}).`);
+            } else {
+              stop = true;
+              throw err;
+            }
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: HISTORY_SEARCH_CONCURRENCY }, worker));
+      for (const item of queue) fail(item.repos); // not reached: rate limited or paced
+
+      // Commit each repo whose every gap loaded.
+      for (const [repo, { target }] of plans) {
+        if (failed.has(rk(repo))) {
+          missing.add(rk(repo));
+          continue;
+        }
+        const prev = historyEntries.get(rk(repo));
+        const merged = new Map<string, MergedPullRequest>();
+        const inTarget = (m: MergedPullRequest) => {
+          const at = Date.parse(m.mergedAt);
+          return at >= target.from && at <= target.to;
+        };
+        for (const m of prev?.merged.values() ?? []) if (inTarget(m)) merged.set(m.id, m);
+        for (const m of found.get(rk(repo)) ?? []) if (inTarget(m)) merged.set(m.id, m);
+        // Search lags merges a little: don't claim the last moments as covered.
+        const covered = { from: target.from, to: Math.max(target.from, Math.min(target.to, t - SEARCH_SKEW_MS)) };
+        historyEntries.set(rk(repo), { merged, covered, checkedAt: t, usedAt: t });
+      }
+    } finally {
+      for (const r of plans.keys()) if (historyInflight.get(rk(r)) === claim) historyInflight.delete(rk(r));
+      done();
+    }
+
+    if (busy.length) {
+      await Promise.allSettled(busy.map((r) => historyInflight.get(rk(r))));
+      if (round === 0) for (const r of await fillHistory(s, client, busy, want, ctx, 1)) missing.add(r);
+      else busy.forEach((r) => missing.add(rk(r)));
+    }
+    return missing;
+  }
+
+  /** Merged PRs in `want` for the `repos` this token can see, from the shared cache, filling what's missing. */
+  async function getHistory(token: string, repos: RepoSlug[], want: Window): Promise<HistoryPayload> {
+    const s = stateFor(token);
+    const client = clientFor(token);
+    const access = await ensureAccess(s, client, repos, "history");
+    const ctx = { errors: [] as string[], deadline: now() + HISTORY_REQUEST_BUDGET_MS, cutShort: false };
+    const missing = await fillHistory(s, client, access.visible, want, ctx);
+
+    const t = now();
+    const merged: MergedPullRequest[] = [];
+    for (const repo of access.visible) {
+      const e = historyEntries.get(rk(repo));
+      if (!e) continue;
+      e.usedAt = t;
+      for (const m of e.merged.values()) {
+        const at = Date.parse(m.mergedAt);
+        if (at >= want.from && at <= want.to) merged.push(m);
+      }
+    }
+    merged.sort((a, b) => a.mergedAt.localeCompare(b.mergedAt));
+    const unchecked = repos.filter((r) => !s.access.has(rk(r)));
+    const missingRepos = [...access.visible.filter((r) => missing.has(rk(r))), ...unchecked];
+    let retryAt: number | null = null;
+    if (missingRepos.length) {
+      const paced = s.pacer.waitMs();
+      retryAt = backingOff(s) ? s.backoffUntil : ctx.cutShort ? t + Math.max(paced, HISTORY_PACED_RETRY_MS) : t + HISTORY_RETRY_MS;
+    }
+    return {
+      merged,
+      missingRepos,
+      retryAt: retryAt === null ? null : new Date(retryAt).toISOString(),
+      hidden: access.hidden,
+      errors: [...new Set(ctx.errors)],
+      rateLimit: s.rateLimit,
+      rateLimited: backingOff(s),
+      resumesAt: resumesAt(s),
+      limitedBy: limitedBy(s),
+    };
   }
 
   /** Which of `repos` this token can see (for the shared repo list). */
   async function visibleRepos(token: string, repos: RepoSlug[]) {
     const s = stateFor(token);
-    return ensureAccess(s, clientFor(token), repos);
+    return ensureAccess(s, clientFor(token), repos, "pulls");
   }
 
   return {
     getPulls,
     getQueues,
+    getHistory,
     visibleRepos,
     /** Latest known budget for a token, for tests and diagnostics. */
     rateLimitFor: (token: string) => states.get(hashToken(token))?.rateLimit ?? null,

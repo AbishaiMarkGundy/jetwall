@@ -450,7 +450,7 @@ describe("rate-limit detection", () => {
 
 describe("client polling", async () => {
   const { nextPoll } = await import("../../hooks/useGitHubData");
-  const none = { rateLimit: null, limitedUntil: null, pending: 0 };
+  const none = { rateLimit: null, limitedUntil: null, pending: 0, limitedBy: null };
 
   it("waits out a rate-limit refusal, then resumes; polls faster while repos are pending", () => {
     expect(nextPoll(60_000, none, "pulls", T0)).toBe(60_000);
