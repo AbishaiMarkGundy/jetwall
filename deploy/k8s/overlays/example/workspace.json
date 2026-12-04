@@ -1,0 +1,17 @@
+{
+  "repos": ["your-org/api", "your-org/web"],
+  "teams": [
+    {
+      "id": "platform",
+      "name": "Platform",
+      "members": ["octocat", "hubot"],
+      "githubTeam": "your-org/platform",
+      "slackChannel": "#platform-eng",
+      "sprint": { "lengthDays": 14, "anchor": "2026-01-05", "namePrefix": "Sprint" },
+      "wipLimits": { "needs_review": 6, "in_review": 6 },
+      "notify": { "digest": true, "stale": true, "unaddressed": true, "followUp": true, "queueBlocker": true, "mirrorBlockersToChannel": true }
+    }
+  ],
+  "slackMembers": { "octocat": { "email": "octocat@your-org.com" } },
+  "sla": { "staleAfterHours": 24, "unaddressedAfterHours": 24, "followUpAfterHours": 8, "nudgeCooldownHours": 4 }
+}

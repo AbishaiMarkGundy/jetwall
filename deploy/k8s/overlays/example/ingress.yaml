@@ -1,0 +1,22 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: jetwall
+  annotations:
+    # cert-manager.io/cluster-issuer: letsencrypt   # uncomment if you use cert-manager
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [jetwall.example.com]
+      secretName: jetwall-tls
+  rules:
+    - host: jetwall.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: jetwall
+                port:
+                  name: http

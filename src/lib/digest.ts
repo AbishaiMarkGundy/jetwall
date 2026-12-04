@@ -1,0 +1,136 @@
+// Daily team digest for Slack: the team's sprint progress, review backlog,
+// blockers and WIP-limit breaches in one channel post. Pure: computed from
+// live PR data, no storage.
+import { BLOCKING_FLAGS, buildBoard, COLUMN_META, FLAG_LABEL, type BoardCard } from "./board";
+import { BOARD_COLUMNS, type BoardColumnId, type SlaRules, type Team } from "./config";
+import { sprintAt, sprintProgress, fmtSprintRange, type Sprint } from "./sprint";
+import { isReadyToLand, isStale } from "./triage";
+import type { MergedPullRequest, PullRequest } from "./types";
+import type { SlackMessage } from "./slack/blocks";
+
+export interface TeamDigest {
+  team: Pick<Team, "id" | "name" | "slackChannel">;
+  sprint: Sprint & { day: number; daysLeft: number; range: string };
+  progress: { done: number; total: number };
+  needsReview: { pr: PullRequest; requested: string[]; stale: boolean }[];
+  blockers: { card: BoardCard; reasons: string[] }[];
+  readyToMerge: PullRequest[];
+  wipBreaches: { column: BoardColumnId; count: number; limit: number }[];
+}
+
+const lc = (s: string) => s.toLowerCase();
+
+export function buildTeamDigest(team: Team, open: PullRequest[], merged: MergedPullRequest[], sla: SlaRules, now = Date.now()): TeamDigest {
+  const sp = sprintAt(team.sprint, now);
+  const prog = sprintProgress(sp, now);
+  const board = buildBoard({ open, merged, sprint: sp, team, staleAfterHours: sla.staleAfterHours, now, swimlane: "none", quick: {} });
+  const members = new Set(team.members.map(lc));
+  const githubTeam = lc(team.githubTeam);
+  const live = open.filter((p) => !p.mergedAt && !p.isDraft);
+
+  const needsReview = live
+    .filter((p) => !p.mergeQueueEntry)
+    .map((p) => ({
+      pr: p,
+      requested: p.reviewRequests.flatMap((r) =>
+        r.kind === "user" ? (members.has(lc(r.login)) ? [r.login] : []) : lc(`${r.org}/${r.slug}`) === githubTeam ? [`@${r.slug}`] : [],
+      ),
+      stale: isStale(p, sla.staleAfterHours, now),
+    }))
+    .filter((x) => x.requested.length > 0)
+    .sort((a, b) => a.pr.updatedAt.localeCompare(b.pr.updatedAt));
+
+  const blockers = BOARD_COLUMNS.flatMap((c) => board.columns[c])
+    .filter((c) => c.flags.some((f) => BLOCKING_FLAGS.includes(f)))
+    .map((card) => ({ card, reasons: card.flags.filter((f) => BLOCKING_FLAGS.includes(f)).map((f) => FLAG_LABEL[f]) }));
+
+  const readyToMerge = live.filter((p) => isReadyToLand(p) && (!members.size || members.has(lc(p.author.login))));
+
+  const wipBreaches = BOARD_COLUMNS.flatMap((col) => {
+    const limit = team.wipLimits[col];
+    const count = board.columns[col].length;
+    return limit && count > limit ? [{ column: col, count, limit }] : [];
+  });
+
+  return {
+    team: { id: team.id, name: team.name, slackChannel: team.slackChannel },
+    sprint: { ...sp, ...prog, range: fmtSprintRange(sp) },
+    progress: { done: board.done, total: board.total - board.columns.draft.length },
+    needsReview,
+    blockers,
+    readyToMerge,
+    wipBreaches,
+  };
+}
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function bar(fraction: number, width = 14) {
+  const filled = Math.round(Math.min(1, Math.max(0, fraction)) * width);
+  return "█".repeat(filled) + "░".repeat(width - filled);
+}
+
+/** `mention(login)` turns a GitHub login into "<@U123>" or "@login". */
+export function buildDigestMessage(d: TeamDigest, mention: (login: string) => string, appUrl?: string): SlackMessage {
+  const pct = d.progress.total ? d.progress.done / d.progress.total : 0;
+  const blocks: unknown[] = [
+    { type: "header", text: { type: "plain_text", text: `${d.team.name} · daily digest` } },
+    {
+      type: "context",
+      elements: [{ type: "mrkdwn", text: `:calendar: *${esc(d.sprint.name)}* · ${d.sprint.range} · day ${d.sprint.day}/${d.sprint.totalDays} · ${d.sprint.daysLeft} day(s) left` }],
+    },
+    {
+      type: "section",
+      text: { type: "mrkdwn", text: `*Sprint progress*  \`${bar(pct)}\`  *${d.progress.done}/${d.progress.total}* PRs merged (${Math.round(pct * 100)}%)` },
+    },
+  ];
+
+  const list = (title: string, lines: string[], empty: string) => {
+    blocks.push({ type: "divider" });
+    blocks.push({
+      type: "section",
+      text: { type: "mrkdwn", text: `*${title}*\n${lines.length ? lines.slice(0, 8).join("\n") + (lines.length > 8 ? `\n_…and ${lines.length - 8} more_` : "") : `_${empty}_`}` },
+    });
+  };
+
+  list(
+    `:eyes: Needs review (${d.needsReview.length})`,
+    d.needsReview.map(
+      ({ pr, requested, stale }) =>
+        `• <${pr.url}|${esc(pr.repo.split("/")[1])}#${pr.number}> ${esc(pr.title)}${stale ? " :hourglass_flowing_sand:" : ""} → ${requested.map((r) => (r.startsWith("@") ? r : mention(r))).join(" ")}`,
+    ),
+    "Review queue is clear.",
+  );
+  list(
+    `:rotating_light: Blockers (${d.blockers.length})`,
+    d.blockers.map(({ card, reasons }) => `• <${card.url}|${esc(card.key)}> ${esc(card.title)} · ${mention(card.author)} · _${reasons.join(", ")}_`),
+    "Nothing blocked.",
+  );
+  if (d.readyToMerge.length) {
+    list(
+      `:rocket: Ready to merge (${d.readyToMerge.length})`,
+      d.readyToMerge.map((p) => `• <${p.url}|${esc(p.repo.split("/")[1])}#${p.number}> ${esc(p.title)} · ${mention(p.author.login)}`),
+      "",
+    );
+  }
+  if (d.wipBreaches.length) {
+    list(
+      ":warning: WIP limits exceeded",
+      d.wipBreaches.map((w) => `• *${COLUMN_META[w.column].label}*: ${w.count} / ${w.limit}`),
+      "",
+    );
+  }
+  if (appUrl) {
+    blocks.push({
+      type: "actions",
+      elements: [
+        { type: "button", text: { type: "plain_text", text: "Open sprint board" }, url: `${appUrl.replace(/\/$/, "")}/board?team=${encodeURIComponent(d.team.id)}`, style: "primary" },
+        { type: "button", text: { type: "plain_text", text: "Team inbox" }, url: `${appUrl.replace(/\/$/, "")}/inbox?view=team:${encodeURIComponent(d.team.id)}` },
+      ],
+    });
+  }
+  return {
+    text: `${d.team.name} digest: ${d.progress.done}/${d.progress.total} merged, ${d.needsReview.length} need review, ${d.blockers.length} blocked`,
+    blocks,
+  };
+}

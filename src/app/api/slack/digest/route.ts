@@ -1,0 +1,32 @@
+// Manual "Send digest now" from the Teams settings. Recomputes the digest
+// server-side from live GitHub data with the caller's workspace config.
+import { parseConfig } from "@/lib/config";
+import { runDigests } from "@/lib/server/digests";
+import { resolveGitHubToken, unauthorized } from "@/lib/server/token";
+
+export async function POST(req: Request) {
+  const { token, source } = await resolveGitHubToken(req);
+  if (!token) return unauthorized();
+  const body = await req.json().catch(() => null);
+  const config = parseConfig({ ...(body?.config ?? {}), demoMode: false });
+  const team = config.teams.find((t) => t.id === body?.teamId);
+  if (!team) return Response.json({ error: "Unknown team" }, { status: 400 });
+  const dryRun = !!body?.dryRun;
+  if (!dryRun && config.slack.mode === "server" && !team.slackWebhookUrl && process.env.NODE_ENV === "production" && source !== "session") {
+    return Response.json({ error: "Sign in with GitHub to post with the server's Slack credentials" }, { status: 401 });
+  }
+  try {
+    const { runs, githubErrors } = await runDigests({
+      config,
+      token,
+      teams: [team],
+      dryRun,
+      appUrl: process.env.JETWALL_APP_URL || new URL(req.url).origin,
+      slack: config.slack,
+    });
+    const run = runs[0];
+    return Response.json({ ...run, githubErrors }, { status: dryRun || run.delivery?.ok ? 200 : 207 });
+  } catch (err) {
+    return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 502 });
+  }
+}

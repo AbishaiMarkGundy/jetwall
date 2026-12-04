@@ -1,2 +1,147 @@
 # jetwall
-A Tron-inspired PR dashboard and review manager for GitHub. Triage PRs you need to review, already reviewed, or authored across teams and repos. Features smart Slack nudges that ping reviewers on stale PRs, alert authors to unaddressed comments, and notify reviewers when authors reply—keeping code moving on the Grid.
+
+A Tron-inspired, team-first PR workspace for GitHub. It combines a Graphite-style inbox, a Jira- and ADO-style sprint board, a live merge-queue view, team insights, and Slack nudges and daily digests.
+
+It's free and open source, and it is built directly on GitHub's GraphQL API with **zero database**.
+
+![The Launch Grid](docs/queue.png)
+
+## Run it
+
+| Where | How |
+|---|---|
+| **macOS / Linux** | `npm install && npm run setup && npm run dev` |
+| **Windows (PowerShell or cmd)** | `npm install; npm run setup; npm run dev` |
+| **Docker (any OS)** | `npm run setup` then `docker compose up --build` |
+| **Kubernetes** | `kubectl apply -k deploy/k8s/overlays/<yours>` (see [Kubernetes](#kubernetes)) |
+
+Requires Node.js 20+ (22 recommended). Open http://localhost:3000.
+
+jetwall starts in **Demo Mode**: two teams, three repos, a 4-PR merge train, a blocked queue, an active sprint, and 30 days of history. You don't need any tokens. `npm run setup` creates `.env.local` with a generated `AUTH_SECRET` and works on every OS. `npm run local` runs a production build locally.
+
+## What's inside
+
+### Inbox: for you, or for a team · `/inbox`
+- **Graphite-style sections, generalized to teams.** The defaults are *Your changes*, *Needs your review*, *Returned to you*, *Approved*, *Waiting for reviewers*, *Drafts*, *Merging and recently merged*, and *Waiting for author*. A PR can appear in several sections, as in Graphite.
+- **Viewing as.** Switch between **You** and any **team**. Every section is recomputed for the team's members and GitHub team, so "Needs your review" becomes "Needs Platform's review".
+- **+ Add section.** Build your own filter section from these parts:
+  - **Role:** authored by, review requested from, reviewed by, or involving.
+  - **Statuses:** draft, needs review, changes requested, approved, CI failing, in queue, recently merged, returned, waiting on author, ready to merge, or stale.
+  - **Repos and sort order.** Every section also has its own sort menu and settings gear.
+- **Repos and filtering.** The "N repos selected" picker narrows which repos are shown. The search box accepts `@author`, `repo:api`, `is:failing`, `is:ready`, `is:merged`, and `#123`.
+- **Team sprint strip.** When viewing a team, a banner shows the current sprint and links to the board.
+
+### Sprint board (Jira / ADO style) · `/board`
+- **Columns:** **Draft → Needs Review → In Review → Approved → Merging → Done**. They are derived from live PR state, so the board never drifts from GitHub.
+- **Sprints.** Each team has its own iteration cadence (length, start date, and name). Use ◀ ▶ to step through past sprints, and look for the carried-over marker on older work.
+- **Board controls.**
+  - **WIP limits** per column; the column header turns red when a limit is exceeded.
+  - **Swimlanes** by person or by repo.
+  - **Quick filters:** *Only my PRs* and *Blocked*.
+- **Cards.**
+  - **Size badge** (XS–XL), like story points.
+  - **Days-in-column dots.**
+  - **Flags:** a red flag for CI failures, conflicts, or queue blockers, plus stale and unresolved-thread markers.
+  - **People and queue:** reviewer and author avatars, and the queue position.
+- **Drag to act on GitHub:**
+  - Draft → Needs Review marks the PR *ready for review*.
+  - Needs Review, In Review, or Approved → Draft *converts it to a draft*.
+  - Approved → Merging *enqueues* the PR. Repos without a merge queue *merge* it instead, after a confirmation.
+  - Moves with no GitHub equivalent are refused.
+- **Sprint burnup.** A chart of scope versus merged work, so scope creep stays visible.
+
+### Merge Queue · `/queue`
+Live GitHub merge queues are drawn as tracks converging into the default branch. You get each entry's position, its state (`QUEUED`, `AWAITING_CHECKS`, `MERGEABLE`, `UNMERGEABLE`, `LOCKED`), an ETA countdown, and the merge group. Actions are Enqueue, Dequeue, and Nudge-the-blocker. Repos without a native merge queue get a virtual **Ready to Land** lane.
+
+### Team Insights · `/insights`
+Median time to first review, median time to merge, merge queue wait, throughput, PR size distribution, cycle-time trend, review-load leaderboard, and a bottleneck breakdown. Covers 7, 14, or 30 days.
+
+### Slack
+- **Nudges.** Four types: Stale PR, Unaddressed Comments, Reviewer Follow-Up, and Merge Queue Blocker/Eviction.
+  - **Sending:** press `n` on any row to see a preview first. Delivery is a DM through a bot (users are resolved via `users.lookupByEmail`) or a post through a webhook.
+  - **Cooldowns:** manual nudges have a per-PR cooldown.
+- **Daily team digest.** A post to each team's channel covering sprint progress, needs-review (with @mentions and stale markers), blockers, ready-to-merge, and WIP-limit breaches. Preview it or post it from **Settings → Teams**.
+- **Per-team preferences.** Each team can switch off individual nudge types, and can mirror queue blockers into its team channel.
+- **Scheduled runs.** `/api/cron/nudges` (hourly) and `/api/cron/digest` (daily). Both are stateless and authenticated with `CRON_SECRET`. Run them with the in-cluster CronJobs or with the included GitHub Actions.
+
+### Keyboard
+`j`/`k` move · `Enter` open · `o`/`Space` preview · `n` nudge · `e` enqueue/merge · `x` collapse · `f` filter · `[` toggle the section sidebar · `i` `b` `q` `a` `,` jump to Inbox/Board/Queue/Insights/Settings · `/` or `⌘K` command palette · `?` help.
+
+## Configuration
+
+All configuration lives in your browser (`localStorage`) or in the server environment. There is no database. **Settings** covers:
+
+- **Repositories, repo groups, and teams.** Teams have members (importable from a GitHub team), a sprint cadence, WIP limits, a Slack channel or webhook, and notification toggles.
+- **Slack identity mapping:** GitHub login → Slack ID or email.
+- **SLA timers and Slack delivery mode.**
+- **Export and import** as JSON. Secrets are never exported.
+
+**Team defaults.** Set `JETWALL_CONFIG` (exported workspace JSON) on the server. Every teammate's browser then starts from the shared repos, teams, and sections, and the scheduled jobs use the same config.
+
+### GitHub
+- **OAuth (recommended for teams).** Create a GitHub OAuth App with the callback `https://<host>/api/auth/callback/github`. Set `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`, and `AUTH_SECRET`. The token lives in an encrypted HTTP-only cookie and never reaches the browser. **When OAuth is configured, every user route requires sign-in.** The shared `GITHUB_TOKEN` is then used only by the scheduled jobs (opt out with `JETWALL_ALLOW_ANONYMOUS=true`).
+- **`GITHUB_TOKEN` only (single user or a trusted network).** All requests use this token. Put the app behind your own access control if it isn't localhost.
+
+### Slack
+Choose a mode under **Settings → Slack delivery**. The default is **Server env**, which uses `SLACK_BOT_TOKEN` (scopes `chat:write`, `users:read.email`) or `SLACK_WEBHOOK_URL`. Alternatively, use your own bot token or webhook. Teams can set their own channel or webhook for digests. In production, sending with the server's credentials requires a signed-in session.
+
+See [`.env.example`](.env.example) for every variable.
+
+## Kubernetes
+
+The `deploy/k8s` directory contains Kustomize manifests (Kustomize is built into `kubectl`, so no Helm is needed):
+
+- **Stateless Deployment.** 2 replicas, non-root, read-only root filesystem, dropped capabilities, and probes on `/api/healthz`.
+- **Networking and availability:** a Service, a PodDisruptionBudget, and an Ingress (in the example overlay).
+- **CronJobs.** `jetwall-nudges` runs hourly on weekdays and `jetwall-digest` runs daily at 14:00 UTC.
+- **Configuration:** a `ConfigMap` generated from `workspace.json` (your team defaults), and a `Secret` generated from `secrets.env`.
+
+```bash
+cp -r deploy/k8s/overlays/example deploy/k8s/overlays/prod
+cd deploy/k8s/overlays/prod
+cp secrets.env.example secrets.env     # fill in; git-ignored
+$EDITOR workspace.json kustomization.yaml ingress.yaml   # repos, teams, host, image
+kubectl apply -k .
+```
+
+To get the image, push a `v*` tag to publish `ghcr.io/<owner>/jetwall` through [`.github/workflows/docker.yml`](.github/workflows/docker.yml), or build it yourself with `docker build -t jetwall .` (multi-stage, about 330 MB, runs as uid 10001).
+
+## Scheduled jobs without Kubernetes
+
+Copy [`jetwall-nudges.yml`](.github/workflows/jetwall-nudges.yml) and [`jetwall-digest.yml`](.github/workflows/jetwall-digest.yml) into any repo. Add the `JETWALL_URL` and `CRON_SECRET` secrets. The workflows skip quietly until those secrets are set.
+
+**Nudge dedup is stateless.** A nudge fires only when its SLA threshold is crossed inside the last run window, then repeats every 24h (`JETWALL_REPEAT_HOURS`). Keep `JETWALL_CRON_WINDOW_MINUTES` equal to the schedule interval.
+
+**Dry runs.** Use **Settings → Scheduled nudges · dry run**, **Teams → Preview digest**, or call the endpoint directly:
+
+```bash
+curl -X POST "http://localhost:3000/api/cron/digest?dryRun=1" -H "Authorization: Bearer $CRON_SECRET"
+```
+
+## Architecture
+
+```
+src/
+  auth.ts                     NextAuth (GitHub OAuth); token kept in the encrypted JWT cookie
+  app/api/github/*            pulls · queues · history · actions · team-members
+  app/api/slack/{nudge,digest}  manual sends (or dry-run previews)
+  app/api/cron/{nudges,digest}  stateless scheduled jobs
+  app/api/{config,me,healthz}   team defaults · session info · probe
+  lib/sections.ts             Graphite-style section filters + person/team perspectives
+  lib/board.ts                sprint board model, flags, swimlanes, drag → GitHub mutation
+  lib/sprint.ts               sprint iterations + burnup
+  lib/digest.ts               daily team digest (Block Kit)
+  lib/triage.ts · nudges.ts · analytics.ts · slack/   classifier, nudges, insights, delivery
+  lib/demo.ts                 Demo Mode fixtures + in-memory store
+deploy/k8s/                   Kustomize base + example overlay
+```
+
+## Development
+
+```bash
+npm run dev         # http://localhost:3000
+npm test            # vitest: sections, board, sprints, digest, triage, nudges, analytics, demo
+npm run lint && npm run typecheck && npm run build
+```
+
+CI ([`ci.yml`](.github/workflows/ci.yml)) runs lint, typecheck, tests, and the build on Ubuntu, Windows, and macOS. It also renders the Kubernetes manifests and validates them with kubeconform.

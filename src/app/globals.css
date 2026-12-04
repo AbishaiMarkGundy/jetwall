@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+/* ── The Grid palette ─────────────────────────────────────────────────── */
+@theme {
+  --color-canvas: #080c14;      /* deep grid black-slate */
+  --color-panel: #0f172a;       /* elevated panels (slate-900) */
+  --color-panel-2: #131d33;
+  --color-line: #1e293b;        /* hairlines */
+  --color-wall: #00f0ff;        /* Lightwall Cyan: active, needs-review, focus */
+  --color-clu: #ff9e00;         /* Clu Amber: stale, blockers, unaddressed */
+  --color-iso: #10b981;         /* ISO Emerald: ready, CI green, merge train */
+  --color-fail: #f43f5e;        /* hard failures */
+  --color-ink: #f8fafc;         /* primary text */
+  --color-sub: #bae6fd;         /* secondary metadata */
+  --color-mute: #64748b;
+
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+
+  --shadow-glow-wall: 0 0 0 1px rgb(0 240 255 / 0.45), 0 0 18px -2px rgb(0 240 255 / 0.45);
+  --shadow-glow-clu: 0 0 0 1px rgb(255 158 0 / 0.45), 0 0 18px -2px rgb(255 158 0 / 0.4);
+  --shadow-glow-iso: 0 0 0 1px rgb(16 185 129 / 0.5), 0 0 18px -2px rgb(16 185 129 / 0.45);
+
+  --animate-pulse-glow: pulse-glow 2.4s ease-in-out infinite;
+  --animate-flow: flow 1.6s linear infinite;
+  --animate-scan: scan 2.2s ease-in-out infinite;
+
+  @keyframes pulse-glow {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+  }
+  @keyframes flow {
+    from { background-position: 0 0; }
+    to { background-position: 0 24px; }
+  }
+  @keyframes scan {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(400%); }
+  }
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+/* The Grid: a faint perspective-free lattice behind everything. */
+body {
+  background-image:
+    linear-gradient(rgb(0 240 255 / 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(0 240 255 / 0.035) 1px, transparent 1px),
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgb(0 240 255 / 0.09), transparent 70%);
+  background-size: 32px 32px, 32px 32px, 100% 100%;
+  background-attachment: fixed;
+}
+
+::selection {
+  background: rgb(0 240 255 / 0.3);
+}
+
+:focus-visible {
+  outline: 1.5px solid var(--color-wall);
+  outline-offset: 2px;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #1e293b transparent;
+}
+
+@utility panel {
+  background: rgb(15 23 42 / 0.82);
+  border: 1px solid var(--color-line);
+  border-radius: 0.5rem;
+  backdrop-filter: blur(6px);
+}
+
+@utility kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 4px;
+  border: 1px solid #334155;
+  border-bottom-width: 2px;
+  color: var(--color-sub);
+  background: #0b1222;
+}
+
+@utility text-glow-wall {
+  text-shadow: 0 0 12px rgb(0 240 255 / 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

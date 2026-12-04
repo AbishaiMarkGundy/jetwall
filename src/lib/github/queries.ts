@@ -1,0 +1,178 @@
+// GraphQL documents. Repos are batched into one request with aliases
+// (r0, r1, ...) so N scoped repositories cost a single round-trip.
+
+export const VIEWER_QUERY = /* GraphQL */ `
+  query Viewer {
+    viewer { login avatarUrl name }
+  }
+`;
+
+export const PR_FIELDS = /* GraphQL */ `
+  fragment JetwallPr on PullRequest {
+    id number title url isDraft mergeable mergeStateStatus reviewDecision
+    createdAt updatedAt mergedAt additions deletions headRefName baseRefName
+    author { login avatarUrl ... on User { email } }
+    reviewRequests(first: 20) {
+      nodes {
+        requestedReviewer {
+          __typename
+          ... on User { login }
+          ... on Team { slug organization { login } }
+        }
+      }
+    }
+    reviews(last: 40) {
+      nodes { author { login } state submittedAt commit { oid } }
+    }
+    commits(last: 1) {
+      nodes { commit { oid committedDate statusCheckRollup { state } } }
+    }
+    reviewThreads(first: 40) {
+      nodes {
+        id isResolved isOutdated path
+        comments(first: 25) {
+          nodes { author { login } createdAt body path url }
+        }
+      }
+    }
+    mergeQueueEntry { position state estimatedTimeToMerge enqueuedAt }
+    timelineItems(last: 3, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+      nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
+    }
+  }
+`;
+
+export function buildPullsQuery(repoCount: number): string {
+  const vars = Array.from({ length: repoCount }, (_, i) => `$o${i}: String!, $n${i}: String!`).join(", ");
+  const blocks = Array.from(
+    { length: repoCount },
+    (_, i) => `
+    r${i}: repository(owner: $o${i}, name: $n${i}) {
+      nameWithOwner
+      pullRequests(states: OPEN, first: 40, orderBy: { field: UPDATED_AT, direction: DESC }) {
+        nodes { ...JetwallPr }
+      }
+      merged: pullRequests(states: MERGED, first: 10, orderBy: { field: UPDATED_AT, direction: DESC }) {
+        nodes { ...JetwallPr }
+      }
+    }`,
+  ).join("\n");
+  return `query ScopedPulls(${vars}) {${blocks}\n}\n${PR_FIELDS}`;
+}
+
+export function buildTeamsQuery(orgCount: number): string {
+  const vars = ["$login: String!", ...Array.from({ length: orgCount }, (_, i) => `$org${i}: String!`)].join(", ");
+  const blocks = Array.from(
+    { length: orgCount },
+    (_, i) => `
+    t${i}: organization(login: $org${i}) {
+      login
+      teams(first: 100, userLogins: [$login]) { nodes { slug } }
+    }`,
+  ).join("\n");
+  return `query ViewerTeams(${vars}) {${blocks}\n}`;
+}
+
+export function buildQueuesQuery(repoCount: number): string {
+  const vars = Array.from({ length: repoCount }, (_, i) => `$o${i}: String!, $n${i}: String!`).join(", ");
+  const blocks = Array.from(
+    { length: repoCount },
+    (_, i) => `
+    r${i}: repository(owner: $o${i}, name: $n${i}) {
+      nameWithOwner
+      defaultBranchRef { name }
+      mergeQueue {
+        id url
+        configuration { mergeMethod maximumEntriesToBuild minimumEntriesToMerge checkResponseTimeout }
+        entries(first: 50) {
+          nodes {
+            id position state enqueuedAt estimatedTimeToMerge solo
+            enqueuer { login }
+            headCommit { oid statusCheckRollup { state } }
+            pullRequest {
+              id number title url headRefName additions deletions
+              author { login avatarUrl }
+            }
+          }
+        }
+      }
+    }`,
+  ).join("\n");
+  return `query RepoMergeQueues(${vars}) {${blocks}\n}`;
+}
+
+export const MERGED_HISTORY_QUERY = /* GraphQL */ `
+  query MergedHistory($q: String!, $after: String) {
+    search(query: $q, type: ISSUE, first: 50, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        ... on PullRequest {
+          id number title url createdAt mergedAt additions deletions
+          repository { nameWithOwner }
+          author { login }
+          reviews(first: 40) {
+            nodes { author { login } submittedAt state comments { totalCount } }
+          }
+          timelineItems(last: 10, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, READY_FOR_REVIEW_EVENT]) {
+            nodes {
+              __typename
+              ... on AddedToMergeQueueEvent { createdAt }
+              ... on ReadyForReviewEvent { createdAt }
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+export const ENQUEUE_MUTATION = /* GraphQL */ `
+  mutation Enqueue($id: ID!) {
+    enqueuePullRequest(input: { pullRequestId: $id }) {
+      mergeQueueEntry { position state }
+    }
+  }
+`;
+
+export const DEQUEUE_MUTATION = /* GraphQL */ `
+  mutation Dequeue($id: ID!) {
+    dequeuePullRequest(input: { id: $id }) {
+      mergeQueueEntry { id }
+    }
+  }
+`;
+
+export const MERGE_MUTATION = /* GraphQL */ `
+  mutation Merge($id: ID!, $method: PullRequestMergeMethod!) {
+    mergePullRequest(input: { pullRequestId: $id, mergeMethod: $method }) {
+      pullRequest { number merged }
+    }
+  }
+`;
+
+export const READY_FOR_REVIEW_MUTATION = /* GraphQL */ `
+  mutation ReadyForReview($id: ID!) {
+    markPullRequestReadyForReview(input: { pullRequestId: $id }) {
+      pullRequest { number isDraft }
+    }
+  }
+`;
+
+export const CONVERT_TO_DRAFT_MUTATION = /* GraphQL */ `
+  mutation ConvertToDraft($id: ID!) {
+    convertPullRequestToDraft(input: { pullRequestId: $id }) {
+      pullRequest { number isDraft }
+    }
+  }
+`;
+
+export const TEAM_MEMBERS_QUERY = /* GraphQL */ `
+  query TeamMembers($org: String!, $slug: String!) {
+    organization(login: $org) {
+      team(slug: $slug) {
+        name
+        members(first: 100) { nodes { login } }
+      }
+    }
+  }
+`;

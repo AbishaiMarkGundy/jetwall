@@ -1,0 +1,78 @@
+# Scheduled Slack automation, in-cluster (no GitHub Actions needed). Both jobs
+# call the stateless jetwall service with the shared CRON_SECRET. Keep
+# JETWALL_CRON_WINDOW_MINUTES equal to the nudges schedule interval.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: jetwall-nudges
+spec:
+  schedule: "7 * * * 1-5" # hourly at :07, weekdays
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 240
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/component: cron
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+          containers:
+            - name: nudges
+              image: curlimages/curl:8.11.1
+              env:
+                - name: CRON_SECRET
+                  valueFrom: { secretKeyRef: { name: jetwall-secrets, key: CRON_SECRET } }
+              args:
+                - -sS
+                - --fail-with-body
+                - -X
+                - POST
+                - -H
+                - "Authorization: Bearer $(CRON_SECRET)"
+                - http://jetwall/api/cron/nudges
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: jetwall-digest
+spec:
+  schedule: "0 14 * * 1-5" # 14:00 UTC weekdays (morning in the Americas, afternoon in Europe)
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 240
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/component: cron
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+          containers:
+            - name: digest
+              image: curlimages/curl:8.11.1
+              env:
+                - name: CRON_SECRET
+                  valueFrom: { secretKeyRef: { name: jetwall-secrets, key: CRON_SECRET } }
+              args:
+                - -sS
+                - --fail-with-body
+                - -X
+                - POST
+                - -H
+                - "Authorization: Bearer $(CRON_SECRET)"
+                - http://jetwall/api/cron/digest
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }

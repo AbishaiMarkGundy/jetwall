@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest] # jetwall runs locally on all three
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+  k8s:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render and validate Kustomize manifests
+        run: |
+          cp deploy/k8s/overlays/example/secrets.env.example deploy/k8s/overlays/example/secrets.env
+          kubectl kustomize deploy/k8s/overlays/example > rendered.yaml
+          docker run --rm -v "$PWD/rendered.yaml:/m.yaml:ro" ghcr.io/yannh/kubeconform:latest-alpine -strict -summary /m.yaml

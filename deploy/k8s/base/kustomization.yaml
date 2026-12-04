@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# jetwall base. Don't edit in place: copy overlays/example and customize there.
+labels:
+  - pairs:
+      app.kubernetes.io/name: jetwall
+      app.kubernetes.io/part-of: jetwall
+    includeSelectors: true
+resources:
+  - serviceaccount.yaml
+  - deployment.yaml
+  - service.yaml
+  - cronjobs.yaml
+  - pdb.yaml

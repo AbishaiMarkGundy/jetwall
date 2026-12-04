@@ -1,0 +1,46 @@
+# Daily Slack team digests for jetwall (sprint progress, review backlog,
+# blockers, WIP-limit breaches), one post per team with digests enabled.
+# Not needed on Kubernetes: deploy/k8s ships an in-cluster CronJob instead.
+#
+# Secrets: JETWALL_URL, CRON_SECRET (same as the jetwall server's).
+# Optional: commit an exported workspace as jetwall.config.json.
+name: jetwall digest
+
+on:
+  schedule:
+    - cron: "0 14 * * 1-5" # 14:00 UTC, weekdays
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview only (send nothing)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: jetwall.config.json
+          sparse-checkout-cone-mode: false
+      - name: Post team digests
+        env:
+          JETWALL_URL: ${{ secrets.JETWALL_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${JETWALL_URL}" ] || [ -z "${CRON_SECRET}" ]; then
+            # Not configured in this repo (e.g. the jetwall repo itself): skip quietly.
+            echo "::notice::Set the JETWALL_URL and CRON_SECRET repository secrets to enable this workflow"; exit 0
+          fi
+          if [ -f jetwall.config.json ]; then BODY=$(jq -c '{config: .}' jetwall.config.json); else BODY='{}'; fi
+          curl --fail-with-body -sS -X POST "${JETWALL_URL%/}/api/cron/digest?dryRun=${DRY_RUN}" \
+            -H "Authorization: Bearer ${CRON_SECRET}" -H "Content-Type: application/json" --data "${BODY}" \
+            | tee result.json | jq '{dryRun, runs: [.runs[] | {team, channel, summary, ok: .delivery.ok}]}'
+          echo "### jetwall digest: $(jq '.runs | length' result.json) team(s), dry run: ${DRY_RUN}" >> "$GITHUB_STEP_SUMMARY"

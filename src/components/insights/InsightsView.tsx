@@ -1,0 +1,238 @@
+"use client";
+
+import { Clock, GitMerge, Hourglass, Ruler, TrainFront, Trophy } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useHistory } from "@/hooks/useGitHubData";
+import { computeInsights, type InsightsReport } from "@/lib/analytics";
+import { cx, hoursLabel } from "@/lib/format";
+import { ConnectGate, GitHubErrors } from "../ConnectGate";
+import { Avatar, EmptyState } from "../ui/primitives";
+
+// Chart steps of the Grid hues, validated (dataviz validator, dark surface
+// #0F172A): lightness band, chroma, CVD separation and contrast all pass.
+// The neon UI accents are too bright to use as data fills.
+const C = { cyan: "#00ABBF", amber: "#D98500", emerald: "#10B981" };
+const AXIS = { stroke: "#334155", tick: { fill: "#94a3b8", fontSize: 11, fontFamily: "var(--font-mono)" } };
+const RANGES = [7, 14, 30] as const;
+
+function Kpi({ icon, label, value, sub, tone }: { icon: ReactNode; label: string; value: string; sub?: string; tone: "cyan" | "amber" | "emerald" }) {
+  return (
+    <div className="panel relative overflow-hidden p-4">
+      <div className={cx("absolute inset-x-0 top-0 h-px", { cyan: "bg-wall", amber: "bg-clu", emerald: "bg-iso" }[tone])} style={{ boxShadow: `0 0 12px ${{ cyan: "#00F0FF", amber: "#FF9E00", emerald: "#10B981" }[tone]}` }} />
+      <div className="flex items-center gap-2 text-[11px] tracking-wider text-sub/60 uppercase">
+        <span className={{ cyan: "text-wall", amber: "text-clu", emerald: "text-iso" }[tone]}>{icon}</span>
+        {label}
+      </div>
+      <div className="mt-2 font-mono text-3xl font-semibold tabular-nums text-ink">{value}</div>
+      {sub && <div className="mt-1 text-[11px] text-sub/60">{sub}</div>}
+    </div>
+  );
+}
+
+function ChartCard({ title, subtitle, children, table }: { title: string; subtitle?: string; children: ReactNode; table?: ReactNode }) {
+  return (
+    <section className="panel p-4">
+      <h2 className="text-[13px] font-semibold">{title}</h2>
+      {subtitle && <p className="mb-3 text-[11px] text-sub/60">{subtitle}</p>}
+      <div className="h-56">{children}</div>
+      {table && (
+        <details className="mt-2 text-[11px] text-sub/70">
+          <summary className="cursor-pointer select-none hover:text-wall">View as table</summary>
+          <div className="mt-2 max-h-48 overflow-y-auto">{table}</div>
+        </details>
+      )}
+    </section>
+  );
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function TooltipBox({ active, payload, label, format }: any) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded border border-line bg-[#0b1222] px-2.5 py-1.5 text-[11px] shadow-lg">
+      <div className="mb-0.5 font-mono text-sub/70">{label}</div>
+      {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+      {payload.map((p: any) => (
+        <div key={p.dataKey} className="flex items-center gap-2 text-ink">
+          <span className="size-2 rounded-sm" style={{ background: p.color ?? p.fill }} />
+          {p.name}: <b className="font-mono">{format ? format(p.value, p.payload) : p.value}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SimpleTable({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
+  return (
+    <table className="w-full font-mono">
+      <thead>
+        <tr className="text-left text-mute">{head.map((h) => <th key={h} className="py-1 pr-3 font-normal">{h}</th>)}</tr>
+      </thead>
+      <tbody>
+        {rows.map((r, i) => (
+          <tr key={i} className="border-t border-line/50">{r.map((c, j) => <td key={j} className="py-1 pr-3">{c}</td>)}</tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Bottlenecks({ b }: { b: InsightsReport["bottlenecks"] }) {
+  const parts = [
+    { key: "waitingForReview", label: "Waiting for first review", color: C.amber, v: b.waitingForReview ?? 0 },
+    { key: "activeReview", label: "Active review rounds", color: C.cyan, v: b.activeReview ?? 0 },
+    { key: "queueTransit", label: "Merge queue transit", color: C.emerald, v: b.queueTransit ?? 0 },
+  ];
+  const total = parts.reduce((a, p) => a + p.v, 0) || 1;
+  const worst = parts.reduce((a, p) => (p.v > a.v ? p : a));
+  return (
+    <section className="panel p-4">
+      <h2 className="text-[13px] font-semibold">Bottleneck breakdown</h2>
+      <p className="mb-4 text-[11px] text-sub/60">
+        Median hours per phase of a PR&apos;s life. Biggest drag: <span className="text-ink">{worst.label.toLowerCase()}</span>.
+      </p>
+      <div className="flex h-7 w-full gap-[2px] overflow-hidden rounded" role="img" aria-label={parts.map((p) => `${p.label} ${hoursLabel(p.v)}`).join(", ")}>
+        {parts.map((p) => (
+          <div key={p.key} title={`${p.label}: ${hoursLabel(p.v)}`} style={{ width: `${(p.v / total) * 100}%`, background: p.color }} className="min-w-[2px] first:rounded-l last:rounded-r transition-all" />
+        ))}
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-3">
+        {parts.map((p) => (
+          <div key={p.key} className="flex items-center gap-2 text-xs">
+            <span className="size-2.5 rounded-sm" style={{ background: p.color }} />
+            <span className="text-sub/80">{p.label}</span>
+            <span className="ml-auto font-mono text-ink">{hoursLabel(p.v)}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function InsightsView() {
+  const [days, setDays] = useState<(typeof RANGES)[number]>(14);
+  const history = useHistory(days);
+  const report = useMemo(() => (history.data ? computeInsights(history.data.merged, days) : null), [history.data, days]);
+  const maxReviews = Math.max(1, ...(report?.leaderboard.map((r) => r.reviewsGiven) ?? [1]));
+
+  return (
+    <div className="mx-auto max-w-[1280px]">
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">
+            <span className="text-glow-wall text-wall">Team</span> Insights
+          </h1>
+          <p className="text-xs text-sub/60">Computed live from GitHub merge history. Nothing is stored.</p>
+        </div>
+        <div className="ml-auto flex rounded-md border border-line bg-panel/70 p-0.5 font-mono text-xs" role="radiogroup" aria-label="Time range">
+          {RANGES.map((r) => (
+            <button key={r} role="radio" aria-checked={days === r} onClick={() => setDays(r)}
+              className={cx("h-7 rounded px-3 transition", days === r ? "bg-wall/15 text-wall shadow-[inset_0_0_0_1px_rgba(0,240,255,0.3)]" : "text-sub/70 hover:text-ink")}>
+              {r}d
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="mb-4 empty:hidden"><ConnectGate error={history.error} /></div>
+      <GitHubErrors errors={history.data?.errors} />
+      {history.isLoading && <div className="grid gap-3 md:grid-cols-4">{[0, 1, 2, 3].map((i) => <div key={i} className="panel h-28 animate-pulse" />)}</div>}
+
+      {report && report.totalMerged === 0 && <EmptyState icon={<GitMerge className="size-6" />} title={`No merged PRs in the last ${days} days`} />}
+
+      {report && report.totalMerged > 0 && (
+        <div className={cx("space-y-4 transition-opacity", history.isFetching && "opacity-60")}>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Kpi tone="amber" icon={<Hourglass className="size-3.5" />} label="Median time to first review" value={hoursLabel(report.medianTimeToFirstReview)} sub="ready → first non-author review" />
+            <Kpi tone="cyan" icon={<Clock className="size-3.5" />} label="Median time to merge" value={hoursLabel(report.medianTimeToMerge)} sub="ready for review → merged" />
+            <Kpi tone="emerald" icon={<TrainFront className="size-3.5" />} label="Avg merge queue wait" value={hoursLabel(report.avgQueueWait)} sub={`${Math.round(report.queuedShare * 100)}% of PRs rode a merge queue`} />
+            <Kpi tone="cyan" icon={<Ruler className="size-3.5" />} label={`Merged · ${days}d`} value={String(report.totalMerged)} sub={`avg ${Math.round(report.avgLinesChanged ?? 0)} lines changed`} />
+          </div>
+
+          <Bottlenecks b={report.bottlenecks} />
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <ChartCard title="PR throughput" subtitle="Merged PRs per week (weeks start Monday, UTC)"
+              table={<SimpleTable head={["week", "merged", "avg lines"]} rows={report.throughput.map((w) => [w.week, w.merged, w.avgLines])} />}>
+              <ResponsiveContainer>
+                <BarChart data={report.throughput} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                  <CartesianGrid vertical={false} stroke="#1e293b" />
+                  <XAxis dataKey="week" {...AXIS} tickFormatter={(w: string) => w.slice(5)} />
+                  <YAxis allowDecimals={false} {...AXIS} />
+                  <Tooltip cursor={{ fill: "rgba(0,240,255,0.06)" }} content={<TooltipBox format={(v: number, p: { avgLines: number }) => `${v} · avg ${p.avgLines} lines`} />} />
+                  <Bar dataKey="merged" name="Merged" fill={C.cyan} radius={[4, 4, 0, 0]} maxBarSize={44} isAnimationActive={false} />
+                </BarChart>
+              </ResponsiveContainer>
+            </ChartCard>
+
+            <ChartCard title="Cycle time trend" subtitle="Daily median hours from ready-for-review to merged"
+              table={<SimpleTable head={["day", "median h", "merged"]} rows={report.cycleTrend.map((d) => [d.day, d.medianHours, d.merged])} />}>
+              <ResponsiveContainer>
+                <LineChart data={report.cycleTrend} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                  <CartesianGrid vertical={false} stroke="#1e293b" />
+                  <XAxis dataKey="day" {...AXIS} tickFormatter={(d: string) => d.slice(5)} minTickGap={24} />
+                  <YAxis {...AXIS} unit="h" />
+                  <Tooltip cursor={{ stroke: "#00F0FF", strokeOpacity: 0.4 }} content={<TooltipBox format={(v: number) => hoursLabel(v)} />} />
+                  <Line type="monotone" dataKey="medianHours" name="Median time to merge" stroke={C.cyan} strokeWidth={2} dot={false} isAnimationActive={false}
+                    activeDot={{ r: 4, stroke: "#0F172A", strokeWidth: 2, fill: C.cyan }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </ChartCard>
+
+            <ChartCard title="PR size distribution" subtitle="Lines changed (additions + deletions) per merged PR"
+              table={<SimpleTable head={["size", "lines", "PRs"]} rows={report.sizeDistribution.map((b) => [b.bucket, b.label, b.count])} />}>
+              <ResponsiveContainer>
+                <BarChart data={report.sizeDistribution} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                  <CartesianGrid vertical={false} stroke="#1e293b" />
+                  <XAxis dataKey="bucket" {...AXIS} />
+                  <YAxis allowDecimals={false} {...AXIS} />
+                  <Tooltip cursor={{ fill: "rgba(0,240,255,0.06)" }} content={<TooltipBox format={(v: number, p: { label: string }) => `${v} PRs (${p.label} lines)`} />} />
+                  <Bar dataKey="count" name="PRs" fill={C.amber} radius={[4, 4, 0, 0]} maxBarSize={56} isAnimationActive={false} />
+                </BarChart>
+              </ResponsiveContainer>
+            </ChartCard>
+
+            <section className="panel p-4">
+              <h2 className="flex items-center gap-2 text-[13px] font-semibold"><Trophy className="size-3.5 text-clu" /> Review load leaderboard</h2>
+              <p className="mb-3 text-[11px] text-sub/60">PRs reviewed vs authored. Spot who carries the review load.</p>
+              <div className="max-h-56 overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-[10px] tracking-wider text-mute uppercase">
+                      <th className="pb-1.5 font-normal">Engineer</th>
+                      <th className="pb-1.5 font-normal">Reviewed</th>
+                      <th className="pb-1.5 text-right font-normal">Comments</th>
+                      <th className="pb-1.5 text-right font-normal">Authored</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.leaderboard.map((r, i) => (
+                      <tr key={r.login} className="border-t border-line/50">
+                        <td className="py-1.5">
+                          <span className="flex items-center gap-2">
+                            <span className="w-4 font-mono text-mute">{i + 1}</span>
+                            <Avatar login={r.login} size={18} />
+                            {r.login}
+                          </span>
+                        </td>
+                        <td className="w-[40%] py-1.5">
+                          <span className="flex items-center gap-2">
+                            <span className="h-1.5 rounded-r" style={{ width: `${(r.reviewsGiven / maxReviews) * 100}%`, background: C.cyan, minWidth: 2 }} />
+                            <span className="font-mono text-ink">{r.reviewsGiven}</span>
+                          </span>
+                        </td>
+                        <td className="py-1.5 text-right font-mono text-sub/80">{r.reviewComments}</td>
+                        <td className="py-1.5 text-right font-mono text-sub/80">{r.prsAuthored}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

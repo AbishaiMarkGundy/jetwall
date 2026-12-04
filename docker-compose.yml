@@ -1,0 +1,17 @@
+# Run jetwall locally in a container (macOS, Windows, Linux):
+#   npm run setup          # creates .env.local (optional: add GitHub / Slack)
+#   docker compose up --build
+# Then open http://localhost:3000
+services:
+  jetwall:
+    build: .
+    image: jetwall:local
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: .env.local
+        required: false
+    environment:
+      AUTH_URL: http://localhost:3000
+      JETWALL_APP_URL: http://localhost:3000
+    restart: unless-stopped
