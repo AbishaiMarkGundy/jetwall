@@ -1,34 +1,64 @@
 "use client";
 
-import { Gauge } from "lucide-react";
+import { Gauge, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useRateLimit } from "@/hooks/useGitHubData";
+import { useGitHubStatus } from "@/hooks/useGitHubData";
 import { isRateLimitLow } from "@/lib/rateLimit";
 
-/** Shown while GitHub's hourly budget is low: auto-refresh is paused until it resets. */
+/** `now` is read only when there's a refusal on record (never during prerender). */
+const stillLimited = (until: number | null, now?: number) => until !== null && until > (now ?? Date.now());
+
+const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/**
+ * GitHub status strip: a rate-limit refusal (showing cached data), a low hourly
+ * budget (auto-refresh paused), or a cold start still loading repos.
+ */
 export function RateLimitBanner() {
-  const rl = useRateLimit();
-  // Bumped at reset time to re-render; undefined means "now" (read only when there's a reading).
+  const { rateLimit: rl, limitedUntil, pending } = useGitHubStatus();
+  // Bumped when a limit lifts to re-render; undefined means "now" (read only when there's a reading).
   const [now, setNow] = useState<number | undefined>(undefined);
   const resetAt = rl ? Date.parse(rl.resetAt) : NaN;
 
-  // Re-render at reset time so the banner clears itself.
+  // Re-render when the refusal or the low budget ends, so the banner clears itself.
   useEffect(() => {
-    if (!Number.isFinite(resetAt)) return;
-    const wait = resetAt - Date.now();
-    const id = setTimeout(() => setNow(Date.now()), Math.max(0, wait) + 1000);
-    return () => clearTimeout(id);
-  }, [resetAt]);
+    const ends = [limitedUntil ?? NaN, resetAt].filter(Number.isFinite);
+    if (!ends.length) return;
+    const ids = ends.map((end) => setTimeout(() => setNow(Date.now()), Math.max(0, end - Date.now()) + 1000));
+    return () => ids.forEach(clearTimeout);
+  }, [limitedUntil, resetAt]);
 
-  if (!rl || !isRateLimitLow(rl, now)) return null;
-  const at = new Date(resetAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return (
-    <div role="status" className="flex items-center gap-2 border-b border-fail/30 bg-fail/[0.06] px-5 py-1.5 text-xs text-fail">
-      <Gauge className="size-3.5" />
-      <span>
-        <b>GitHub rate limit low – resumes at {at}</b>
-        <span className="text-sub"> · {rl.remaining} of {rl.limit} left. Auto-refresh is paused; the refresh buttons still work.</span>
-      </span>
-    </div>
-  );
+  if (limitedUntil !== null && stillLimited(limitedUntil, now)) {
+    return (
+      <div role="status" className="flex items-center gap-2 border-b border-fail/30 bg-fail/[0.06] px-5 py-1.5 text-xs text-fail">
+        <Gauge className="size-3.5" />
+        <span>
+          <b>GitHub rate limit hit – showing cached data, resumes at {hhmm(limitedUntil)}</b>
+          <span className="text-sub"> · jetwall won&apos;t call GitHub until then.</span>
+        </span>
+      </div>
+    );
+  }
+  if (rl && isRateLimitLow(rl, now)) {
+    return (
+      <div role="status" className="flex items-center gap-2 border-b border-fail/30 bg-fail/[0.06] px-5 py-1.5 text-xs text-fail">
+        <Gauge className="size-3.5" />
+        <span>
+          <b>GitHub rate limit low – resumes at {hhmm(resetAt)}</b>
+          <span className="text-sub"> · {rl.remaining} of {rl.limit} left. Auto-refresh is paused; the refresh buttons still work.</span>
+        </span>
+      </div>
+    );
+  }
+  if (pending > 0) {
+    return (
+      <div role="status" className="flex items-center gap-2 border-b border-line bg-panel/60 px-5 py-1.5 text-xs text-sub">
+        <Loader2 className="size-3.5 animate-spin" />
+        <span>
+          Loading {pending} more {pending === 1 ? "repo" : "repos"} · spread over a few minutes to stay under GitHub&apos;s per-minute limits.
+        </span>
+      </div>
+    );
+  }
+  return null;
 }

@@ -147,13 +147,20 @@ export interface MergedPullRequest {
 }
 
 export interface PullsPayload {
-  viewer: Viewer;
+  /** Null when GitHub couldn't return the signed-in user (see `errors`). */
+  viewer: Viewer | null;
   pulls: PullRequest[];
+  /** Configured repos not loaded yet: a cold start is spread out to stay under GitHub's per-minute limits. */
+  pending?: number;
   /** Recently merged PRs (last few per repo) for "Merging and recently merged". */
   recentlyMerged: PullRequest[];
   errors: string[];
   /** Latest GitHub GraphQL budget seen for this token (null when no call was made). */
   rateLimit?: RateLimit | null;
+  /** GitHub refused recent calls for rate-limit reasons: this is cached data until `resumesAt`. */
+  rateLimited?: boolean;
+  /** ISO time the server will call GitHub again. */
+  resumesAt?: string | null;
 }
 
 export interface QueuesPayload {
@@ -161,6 +168,10 @@ export interface QueuesPayload {
   errors: string[];
   /** Latest GitHub GraphQL budget seen for this token (null when no call was made). */
   rateLimit?: RateLimit | null;
+  /** GitHub refused recent calls for rate-limit reasons: this is cached data until `resumesAt`. */
+  rateLimited?: boolean;
+  /** ISO time the server will call GitHub again. */
+  resumesAt?: string | null;
 }
 
 export interface HistoryPayload {
@@ -168,4 +179,8 @@ export interface HistoryPayload {
   errors: string[];
   /** Latest GitHub GraphQL budget seen for this token (null when no call was made). */
   rateLimit?: RateLimit | null;
+  /** GitHub refused recent calls for rate-limit reasons: this is cached data until `resumesAt`. */
+  rateLimited?: boolean;
+  /** ISO time the server will call GitHub again. */
+  resumesAt?: string | null;
 }
