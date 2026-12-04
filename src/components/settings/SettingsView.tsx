@@ -103,7 +103,7 @@ export function SettingsView() {
 
       {DEMO_ONLY ? (
         <Card title="Demo Mode" hint="This hosted copy of jetwall only shows sample data. It never connects to GitHub or Slack.">
-          <p className="flex items-center gap-2 text-xs"><FlaskConical className="size-3.5 text-clu" /> Always on. To use your own repos, run jetwall yourself: <a className="text-clu underline-offset-2 hover:underline" href="https://github.com/AbishaiMarkGundy/jetwall">github.com/AbishaiMarkGundy/jetwall</a></p>
+          <p className="flex items-center gap-2 text-xs"><FlaskConical className="size-3.5 text-clu" /> To use your own repos, configure and run jetwall yourself: <a className="text-clu underline-offset-2 hover:underline" href="https://github.com/AbishaiMarkGundy/jetwall">github.com/AbishaiMarkGundy/jetwall</a></p>
         </Card>
       ) : (
       <Card title="Demo Mode" hint="Sample repos, an active merge train and 30 days of team analytics. No tokens needed.">
