@@ -7,7 +7,7 @@ import { useHistory, usePulls, useTeamMembersImport } from "@/hooks/useGitHubDat
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
 import { useIdentityLookup } from "@/hooks/useSlackIdentities";
 import { COLUMN_META } from "@/lib/board";
-import { BOARD_COLUMNS, LOGIN_RE, newTeam, type Team, type TeamNotify } from "@/lib/config";
+import { BOARD_COLUMNS, LOGIN_RE, newTeam, parseWorkflowMentions, type Team, type TeamNotify } from "@/lib/config";
 import { buildDigestMessage, buildTeamDigest } from "@/lib/digest";
 import { ageShort, cx } from "@/lib/format";
 import {
@@ -367,16 +367,19 @@ export function TeamsSettings() {
                 <div>
                   <label className={label}>Mentions through a Slack workflow webhook</label>
                   <div className="flex flex-wrap items-start gap-3">
-                    <select value={t.workflowMentions} onChange={(e) => setTeam(t.id, { workflowMentions: e.target.value === "text-only" ? "text-only" : "user-variable" })}
+                    <select value={t.workflowMentions} onChange={(e) => setTeam(t.id, { workflowMentions: parseWorkflowMentions(e.target.value) })}
                       aria-label="How workflow posts tag people" className={cx(input, "w-auto")}>
-                      <option value="user-variable">Tag people (user variable)</option>
+                      <option value="slots">Tag up to 5 people (user1…user5)</option>
+                      <option value="user-variable">Tag 1 person (single user variable)</option>
                       <option value="text-only">Text only (@login, nobody tagged)</option>
                     </select>
                     <p className="min-w-0 flex-1 text-[11px] text-sub/70">
                       {t.workflowMentions === "text-only" ? (
                         <>One post per nudge. Workflow variable: <code className="font-mono text-ink">text</code>; message: <code className="font-mono text-ink">{"{text}"}</code>.</>
+                      ) : t.workflowMentions === "user-variable" ? (
+                        <>One post per nudge, tagging the first person with a Slack ID; the rest are named in the text. Variables: <code className="font-mono text-ink">text</code> and <code className="font-mono text-ink">user</code> (Slack user ID); message: <code className="font-mono text-ink">{"{user} {text}"}</code>. Switch to user1…user5 to tag everyone.</>
                       ) : (
-                        <>One post per person. Workflow variables: <code className="font-mono text-ink">text</code> (Text) and <code className="font-mono text-ink">user</code> (Slack user ID); message: <code className="font-mono text-ink">{"{user} {text}"}</code>. Digests send only <code className="font-mono text-ink">text</code>.</>
+                        <>One post per nudge, tagging everyone. Variables: <code className="font-mono text-ink">text</code> and <code className="font-mono text-ink">user1</code>…<code className="font-mono text-ink">user5</code> (each Slack user ID); message: <code className="font-mono text-ink">{"{user1} {user2} {user3} {user4} {user5} {text}"}</code>. A 6th person on is named in the text (&quot;also: @…&quot;). Digests send only <code className="font-mono text-ink">text</code>.</>
                       )}
                     </p>
                   </div>

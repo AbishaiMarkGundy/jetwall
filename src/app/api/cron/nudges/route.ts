@@ -64,7 +64,7 @@ async function handle(req: Request) {
           : await postChannelMessage(
               buildNudgeMessage(n, [`@${n.author}`], { appUrl }),
               { botToken: target.botToken, channel: team.slackChannel || null, webhookUrl: team.slackWebhookUrl || null },
-              { user: team.workflowMentions === "user-variable" ? memberIdFor(members, n.author) : null },
+              { user: team.workflowMentions === "text-only" ? null : memberIdFor(members, n.author), mode: team.workflowMentions },
             );
       }
       return { ...r, mirror, route: describeRoute(route) };

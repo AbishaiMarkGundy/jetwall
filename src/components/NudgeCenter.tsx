@@ -240,6 +240,18 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
                       <Pill key={t} tone="cyan">@{t}</Pill>
                     ))}
                   </div>
+                  {(() => {
+                    // Workflow posts tag people through their Slack IDs, five per post at most.
+                    const missing = nudge.recipients.filter((r) => !lookup(r).slackId);
+                    const mapped = nudge.recipients.length - missing.length;
+                    if (!missing.length && mapped <= 5) return null;
+                    return (
+                      <div role="status" data-tag-warning className="space-y-0.5 rounded-md border border-clu/40 bg-clu/5 px-3 py-1.5 text-[11px] text-clu">
+                        {missing.map((r) => <div key={r}>{r} has no Slack ID: named in the text, not tagged.</div>)}
+                        {mapped > 5 && <div>Slack workflows tag up to 5 people per post; the other {mapped - 5} are listed as &quot;also: @…&quot;.</div>}
+                      </div>
+                    );
+                  })()}
                   {adding && (
                     <div className="rounded-md border border-line bg-panel-2/40 px-3 py-1">
                       <IdentityRow login={adding} autoFocus onSaved={() => setAdding(null)} />

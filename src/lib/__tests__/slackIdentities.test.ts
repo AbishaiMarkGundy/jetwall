@@ -179,45 +179,76 @@ describe("workflow delivery", () => {
   let posts: Record<string, unknown>[] = [];
   beforeEach(() => {
     posts = [];
-    requireUser = false;
-    // With requireUser, like a workflow whose `user` variable is required: posts without it fail.
     vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
-      const body = JSON.parse(init.body);
-      posts.push(body);
-      return requireUser && !body.user ? new Response("invalid_workflow_input", { status: 400 }) : new Response("ok");
+      posts.push(JSON.parse(init.body));
+      return new Response("ok");
     });
   });
-  let requireUser = false;
+  const ids = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`r${i + 1}`, { slackId: `U0R${i + 1}XXXXX`, handle: `h${i + 1}` }]));
+  const logins = (n: number) => Array.from({ length: n }, (_, i) => `r${i + 1}`);
 
-  it("one post per recipient with their member ID in `user`; unmapped get '@login', fail, and don't stop the rest", async () => {
-    requireUser = true;
-    const members = { bob: { slackId: "U0BOB0001" }, dave: { slackId: "U0DAVE001" } };
-    const r = await deliverNudge(nudge(), members, target, { workflowMentions: "user-variable", appUrl: "https://jw.example" });
-    expect(posts.map((p) => p.user ?? null)).toEqual(["U0BOB0001", null, "U0DAVE001"]);
-    expect(posts.every((p) => p.text === posts[0].text || String(p.text).startsWith("@carol "))).toBe(true);
-    expect(String(posts[1].text)).toMatch(/^@carol ⏳ Stale PR alert · org\/app#42\n/);
-    expect(r.deliveries.map((d) => [d.recipient, d.ok, d.mentioned])).toEqual([
-      ["bob", true, true],
-      ["carol", false, false],
-      ["dave", true, true],
-    ]);
-    expect(r.deliveries[1].error).toBe("no Slack ID for carol; add it in Settings → Teams");
+  it("3 recipients: exactly one post with user1..user3 and no user4/user5", async () => {
+    const r = await deliverNudge(nudge({ recipients: logins(3) }), ids(3), target, { workflowMentions: "slots", appUrl: "https://jw.example" });
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toEqual({ text: expect.stringMatching(/^⏳ Stale PR alert · org\/app#42\n/), user1: "U0R1XXXXX", user2: "U0R2XXXXX", user3: "U0R3XXXXX" });
+    expect(r.deliveries).toEqual([{ recipient: "webhook", via: "webhook", ok: true, mentioned: ["r1", "r2", "r3"], unmapped: [] }]);
   });
 
-  it("text-only teams get today's single post with @logins", async () => {
+  it("7 recipients: one post, 5 slots, the rest as 'also: @handle' text", async () => {
+    const r = await deliverNudge(nudge({ recipients: logins(7) }), ids(7), target, { workflowMentions: "slots" });
+    expect(posts).toHaveLength(1);
+    expect(Object.keys(posts[0])).toEqual(["text", "user1", "user2", "user3", "user4", "user5"]);
+    expect(posts[0].user5).toBe("U0R5XXXXX");
+    expect(String(posts[0].text)).toMatch(/^also: @h6, @h7 ⏳ Stale PR alert/);
+    expect(r.deliveries[0].mentioned).toEqual(["r1", "r2", "r3", "r4", "r5"]);
+  });
+
+  it("mixed: mapped people in slots (in order, de-duplicated), unmapped as plain @ in the text", async () => {
+    const members = { bob: { slackId: "U0BOB0001" }, dave: { slackId: "U0DAVE001", handle: "dave.k" } };
+    const r = await deliverNudge(nudge({ recipients: ["bob", "carol", "dave", "BOB"] }), members, target, { workflowMentions: "slots" });
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ user1: "U0BOB0001", user2: "U0DAVE001" });
+    expect(posts[0]).not.toHaveProperty("user3");
+    expect(String(posts[0].text)).toMatch(/^@carol ⏳ Stale PR alert/);
+    expect(String(posts[0].text)).not.toMatch(/<@/);
+    expect(r.deliveries).toEqual([{ recipient: "webhook", via: "webhook", ok: true, mentioned: ["bob", "dave"], unmapped: ["carol"] }]);
+  });
+
+  it("single `user` mode (older workflows): one post, `user` = first mapped, everyone else in the text", async () => {
+    const members = { carol: { slackId: "U0CAROL01" }, dave: { slackId: "U0DAVE001", handle: "dave.k" } };
+    const r = await deliverNudge(nudge(), members, target, { workflowMentions: "user-variable" });
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toEqual({ text: expect.stringMatching(/^@bob also: @dave\.k ⏳ Stale PR alert/), user: "U0CAROL01" });
+    expect(r.deliveries[0]).toMatchObject({ mentioned: ["carol"], unmapped: ["bob"] });
+  });
+
+  it("a rejected post is one failed delivery, not one per person", async () => {
+    vi.stubGlobal("fetch", async () => new Response("invalid_workflow_input", { status: 400 }));
+    const r = await deliverNudge(nudge(), ids(0), target, { workflowMentions: "slots" });
+    expect(r.deliveries).toEqual([{ recipient: "webhook", via: "webhook", ok: false, mentioned: [], unmapped: ["bob", "carol", "dave"], error: "Webhook responded 400: invalid_workflow_input" }]);
+  });
+
+  it("text-only teams get one post with @logins and no user variables", async () => {
     const r = await deliverNudge(nudge(), { bob: { slackId: "U0BOB0001" } }, target, { workflowMentions: "text-only" });
     expect(posts).toHaveLength(1);
     expect(Object.keys(posts[0])).toEqual(["text"]);
     expect(String(posts[0].text)).toMatch(/^@bob @carol @dave ⏳ Stale PR alert/);
-    expect(r.deliveries.map((d) => d.mentioned)).toEqual([false, false, false]);
+    expect(r.deliveries[0].mentioned).toEqual([]);
   });
 
-  it("digests send only `text`, in plain text", async () => {
+  it("a team post about one person (mirror, prioritized) fills user1, or `user` in single mode", async () => {
+    await postChannelMessage({ text: "t", blocks: [], plainText: "p" }, { botToken: null, channel: null, webhookUrl: WORKFLOW }, { user: "U0BOB0001", mode: "slots" });
+    await postChannelMessage({ text: "t", blocks: [], plainText: "p" }, { botToken: null, channel: null, webhookUrl: WORKFLOW }, { user: "U0BOB0001", mode: "user-variable" });
+    expect(posts).toEqual([{ text: "p", user1: "U0BOB0001" }, { text: "p", user: "U0BOB0001" }]);
+  });
+
+  it("digests: one post, `text` only, no slots, in plain text", async () => {
     const team: Team = { ...newTeam("Platform", ["bob"]), id: "platform" };
     const open = [pr({ id: "PR_9", number: 9, title: "Fix *bold* claims", reviewRequests: [{ kind: "user", login: "bob" }], updatedAt: new Date(T0 - 3_600_000).toISOString() })];
     const d = buildTeamDigest(team, open, [], DEFAULT_SLA, T0);
     const msg = buildDigestMessage(d, (l) => `<@${l}>`, "https://jw.example", (l) => `@${l}`);
     await postChannelMessage(msg, { botToken: null, channel: null, webhookUrl: WORKFLOW });
+    expect(posts).toHaveLength(1);
     expect(Object.keys(posts[0])).toEqual(["text"]);
     const text = String(posts[0].text);
     expect(text).toContain("grid#9 Fix *bold* claims → @bob"); // the title is content, shown as-is

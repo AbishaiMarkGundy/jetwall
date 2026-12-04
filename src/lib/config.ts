@@ -133,11 +133,17 @@ export interface SprintSettings {
 }
 
 /**
- * How a team's Slack Workflow Builder webhook tags people. "user-variable": one post
- * per recipient with their member ID in a `user` variable (type Slack user ID), the
- * workflow's message being "{user} {text}". "text-only": one post, "@login" in the text.
+ * How a team's Slack Workflow Builder webhook tags people. Always one post per message.
+ *  - "slots" (default): variables user1…user5 (type Slack user ID); message
+ *    "{user1} {user2} {user3} {user4} {user5} {text}".
+ *  - "user-variable": the older single `user` variable; message "{user} {text}".
+ *  - "text-only": no user variables; "@login"s in the text, nobody tagged.
  */
-export type WorkflowMentions = "user-variable" | "text-only";
+export type WorkflowMentions = "slots" | "user-variable" | "text-only";
+
+export function parseWorkflowMentions(v: unknown): WorkflowMentions {
+  return v === "text-only" || v === "user-variable" ? v : "slots";
+}
 
 export interface Team {
   id: string;
@@ -182,7 +188,7 @@ export function newTeam(name: string, members: string[] = []): Team {
     sprint: { ...DEFAULT_SPRINT },
     wipLimits: { needs_review: 6, in_review: 6 },
     notify: { ...DEFAULT_NOTIFY },
-    workflowMentions: "user-variable",
+    workflowMentions: "slots",
     repos: [],
   };
 }
@@ -311,7 +317,7 @@ export function parseTeam(v: unknown, i = 0): Team | null {
       mirrorBlockersToChannel: bool(notify.mirrorBlockersToChannel, DEFAULT_NOTIFY.mirrorBlockersToChannel),
       prioritized: bool(notify.prioritized, DEFAULT_NOTIFY.prioritized),
     },
-    workflowMentions: o.workflowMentions === "text-only" ? "text-only" : "user-variable",
+    workflowMentions: parseWorkflowMentions(o.workflowMentions),
     repos: teamRepos(o.repos),
     ...(Number.isInteger(o.rev) && (o.rev as number) > 0 ? { rev: o.rev as number } : {}),
   };
