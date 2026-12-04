@@ -180,7 +180,9 @@ export function WorkspaceConfigProvider({ children }: { children: ReactNode }) {
       const r = await fetch(withBase("/api/repos"));
       return r.ok ? r.json() : null;
     },
-    enabled: hydrated && !config.demoMode,
+    // Loaded in Demo Mode too: Settings → Repositories edits the real (shared) list
+    // even while the rest of the app shows demo data.
+    enabled: hydrated,
     staleTime: 60_000,
   });
   const sharedRepos = sharedReposQuery.data ?? null;
