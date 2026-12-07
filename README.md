@@ -102,9 +102,14 @@ Median time to first review, median time to merge, merge queue wait, throughput,
 - **Nudges.** Four types: Stale PR, Unaddressed Comments, Reviewer Follow-Up, and Merge Queue Blocker/Eviction.
   - **Sending:** press `n` on any row to see a preview first. A nudge goes to the PR's team first (see [Slack routing](#slack-routing)): through a bot, **one post in the team's channel** that leads with every recipient as a real `<@ID>` mention (people without a Slack ID appear as plain `@handle`), plus optional DMs; or one post to the team's webhook. Otherwise it goes to your Slack delivery settings. The nudge dialog shows where it goes and why (*Goes to Platform because it owns acme/api*) before you send. That team's notification toggles apply. Workflow Builder webhooks get one readable plain-text post (no Slack markup, links on their own lines) that tags up to five recipients (see [Slack identities](#slack-identities-and-mentions)).
   - **Cooldowns:** manual nudges have a per-PR cooldown.
-- **Daily team digest.** A post to each team's channel covering the team's own repos (or, for a team that owns none, its members' PRs), titled with that scope (*Platform (24 repos) · daily digest*): sprint progress, needs-review (with @mentions and stale markers), blockers, ready-to-merge, and WIP-limit breaches. Preview it or post it from **Settings → Teams**.
+  - **Review requested from a GitHub team:** Slack tags the team's *people*, never `@org/team`. The server looks the team up with the same GitHub token (needs `read:org`; cached for an hour per team), drops the PR author and `[bot]` accounts, and lists individually requested reviewers first. If any of the team's members are in the Jetwall team the nudge goes to, only those are tagged; otherwise everyone on it. At most 15 people are tagged; the rest become one line, *+N more on the requested team(s)*, with no handles. A team GitHub won't describe (403/404, no `read:org`) is skipped with one server warning; if that leaves nobody to tag, the nudge still posts, with *Review requested from a GitHub team; no members could be resolved.* The API result includes `teamExpansion: [{ team, members, error? }]`, and the nudge dialog shows each team as *org/team (expands to N people)*.
+- **Daily team digest.** A post to each team's channel covering the team's own repos (or, for a team that owns none, its members' PRs), titled with that scope (*Platform (24 repos) · daily digest*): sprint progress, needs-review (with @mentions of the people asked, team requests expanded the same way, and stale markers), blockers, ready-to-merge, and WIP-limit breaches. Preview it or post it from **Settings → Teams**.
 - **Per-team preferences.** Each team can switch off individual nudge types, and can mirror queue blockers into its team channel.
-- **Scheduled runs.** `/api/cron/nudges` (hourly) and `/api/cron/digest` (daily). Both are stateless and authenticated with `CRON_SECRET`. Run them with the in-cluster CronJobs or with the included GitHub Actions.
+- **Scheduled runs.** `/api/cron/nudges` and `/api/cron/digest`, both stateless and authenticated with `CRON_SECRET`, run by the in-cluster CronJobs or the included GitHub Actions:
+  - **Stale PRs: every day at 9:30 AM Central** (America/Chicago, weekends included), one reminder for *every* PR that's stale right then (`{"kinds": ["STALE_PR"], "stale": "all"}`).
+  - **Everything else hourly on weekdays:** unaddressed comments, reviewer follow-ups and merge-queue blockers (`excludeKinds=STALE_PR`).
+  - **Digests** daily.
+  - The endpoint takes `kinds`, `excludeKinds` (comma-separated in the query, or arrays in the body) and `stale=all`.
 
 ### Appearance
 Material Design 3 styling: tonal surfaces, pill buttons with state layers, and a nav-rail indicator. Pick a theme in **Settings → Appearance**, from the palette button in the nav rail, or from the command palette ("Theme: …"). The choice is saved per browser.
@@ -268,7 +273,7 @@ The `deploy/k8s` directory contains Kustomize manifests (Kustomize is built into
 
 - **Stateless Deployment.** 2 replicas, non-root, read-only root filesystem, dropped capabilities, and probes on `/api/healthz`.
 - **Networking and availability:** a Service, a PodDisruptionBudget, and an Ingress (in the example overlay).
-- **CronJobs.** `jetwall-nudges` runs hourly on weekdays and `jetwall-digest` runs daily at 14:00 UTC.
+- **CronJobs.** `jetwall-stale-daily` reminds about stale PRs every day at 9:30 `America/Chicago`, `jetwall-nudges` sends the other nudge kinds hourly on weekdays, and `jetwall-digest` runs daily at 14:00 UTC.
 - **Configuration:** a `ConfigMap` generated from `workspace.json` (defaults), a `Secret` generated from `secrets.env`, and the app-managed `jetwall-teams` Secret with a Role that can touch only it.
 
 ```bash
@@ -285,7 +290,7 @@ To get the image, push a `v*` tag to publish `ghcr.io/<owner>/jetwall` through [
 
 Copy [`jetwall-nudges.yml`](.github/workflows/jetwall-nudges.yml) and [`jetwall-digest.yml`](.github/workflows/jetwall-digest.yml) into any repo. Add the `JETWALL_URL` and `CRON_SECRET` secrets. The workflows skip quietly until those secrets are set.
 
-**Nudge dedup is stateless.** A nudge fires only when its SLA threshold is crossed inside the last run window, then repeats every 24h (`JETWALL_REPEAT_HOURS`). Keep `JETWALL_CRON_WINDOW_MINUTES` equal to the schedule interval.
+**Nudge dedup is stateless.** An hourly nudge fires only when its SLA threshold is crossed inside the last run window, then repeats every 24h (`JETWALL_REPEAT_HOURS`). Keep `JETWALL_CRON_WINDOW_MINUTES` equal to the schedule interval. Stale PRs instead get one reminder a day at 9:30 AM Central: GitHub's cron is UTC-only, so the workflow is scheduled at 14:30 and 15:30 UTC and only the one that's 9:30 in Chicago that day sends (it checks Chicago's UTC offset, so DST and late-starting runs are handled). Run it by hand with **Run workflow → stale-daily**.
 
 **Dry runs.** Use **Settings → Scheduled nudges · dry run**, **Teams → Preview digest**, or call the endpoint directly:
 

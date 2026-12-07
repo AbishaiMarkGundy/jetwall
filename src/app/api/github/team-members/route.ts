@@ -1,4 +1,4 @@
-import { createGitHubClient, fetchTeamMembers } from "@/lib/github/fetchers";
+import { teamMembersCached } from "@/lib/server/teamExpansion";
 import { errorResponse, resolveGitHubToken, unauthorized } from "@/lib/server/token";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
@@ -11,7 +11,7 @@ export async function POST(req: Request) {
     return Response.json({ error: "Expected { githubTeam: 'org/team-slug' }" }, { status: 400 });
   }
   try {
-    return Response.json({ members: await fetchTeamMembers(createGitHubClient(token), body.githubTeam) });
+    return Response.json({ members: await teamMembersCached(token, body.githubTeam) });
   } catch (err) {
     return errorResponse(err, 422);
   }

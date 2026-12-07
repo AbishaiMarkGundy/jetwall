@@ -15,7 +15,12 @@ export interface TeamDigest {
   scope: { kind: "repos" | "members"; count: number };
   sprint: Sprint & { day: number; daysLeft: number; range: string };
   progress: { done: number; total: number };
-  needsReview: { pr: PullRequest; requested: string[]; stale: boolean }[];
+  /**
+   * `requested` = people (GitHub logins). `teams` = requested GitHub teams ("org/slug") not yet
+   * expanded to people; they're never printed as handles, only as "a GitHub team".
+   * `more` = people left off after the tag cap.
+   */
+  needsReview: { pr: PullRequest; requested: string[]; teams: string[]; more?: number; stale: boolean }[];
   blockers: { card: BoardCard; reasons: string[] }[];
   readyToMerge: PullRequest[];
   wipBreaches: { column: BoardColumnId; count: number; limit: number }[];
@@ -39,14 +44,11 @@ export function buildTeamDigest(team: Team, open: PullRequest[], merged: MergedP
     .map((p) => ({
       pr: p,
       // Repo scope: everyone asked to review the team's PRs. Member scope: the team's members (and GitHub team).
-      requested: p.reviewRequests.flatMap((r) =>
-        r.kind === "user"
-          ? byRepo || members.has(lc(r.login)) ? [r.login] : []
-          : byRepo || lc(`${r.org}/${r.slug}`) === githubTeam ? [`@${r.slug}`] : [],
-      ),
+      requested: p.reviewRequests.flatMap((r) => (r.kind === "user" && (byRepo || members.has(lc(r.login))) ? [r.login] : [])),
+      teams: p.reviewRequests.flatMap((r) => (r.kind === "team" && (byRepo || lc(`${r.org}/${r.slug}`) === githubTeam) ? [`${r.org}/${r.slug}`] : [])),
       stale: isStale(p, sla.staleAfterHours, now),
     }))
-    .filter((x) => x.requested.length > 0)
+    .filter((x) => x.requested.length > 0 || x.teams.length > 0)
     .sort((a, b) => a.pr.updatedAt.localeCompare(b.pr.updatedAt));
 
   const blockers = BOARD_COLUMNS.flatMap((c) => board.columns[c])
@@ -92,6 +94,14 @@ const flat = (s: string) => s.replace(/\s+/g, " ").replace(/[<>]/g, "").trim();
  * The digest for Workflow Builder webhooks, which show text literally: no mrkdwn,
  * links as bare URLs on their own lines. `mention(login)` gives "@handle" or "@login".
  */
+/** Who a review is waiting on: people's mentions; a team that wasn't expanded is "a GitHub team", never a handle. */
+function reviewers(n: TeamDigest["needsReview"][number], mention: (login: string) => string): string {
+  const parts = n.requested.map(mention);
+  if (n.more) parts.push(`+${n.more} more`);
+  if (n.teams.length || !parts.length) parts.push(parts.length ? "and a GitHub team" : "a GitHub team");
+  return parts.join(" ");
+}
+
 export function buildDigestPlainText(d: TeamDigest, mention: (login: string) => string, appUrl?: string): string {
   const pct = d.progress.total ? Math.round((d.progress.done / d.progress.total) * 100) : 0;
   const lines = [
@@ -106,10 +116,9 @@ export function buildDigestPlainText(d: TeamDigest, mention: (login: string) => 
     for (const [line, url] of items.slice(0, 8)) lines.push(`- ${line}`, `  ${url}`);
     if (items.length > 8) lines.push(`…and ${items.length - 8} more`);
   };
-  const who = (r: string) => (r.startsWith("@") ? r : mention(r));
   section(
     `Needs review (${d.needsReview.length})`,
-    d.needsReview.map(({ pr, requested, stale }) => [`${pr.repo.split("/")[1]}#${pr.number} ${flat(pr.title)}${stale ? " (stale)" : ""} → ${requested.map(who).join(" ")}`, pr.url]),
+    d.needsReview.map((n) => [`${n.pr.repo.split("/")[1]}#${n.pr.number} ${flat(n.pr.title)}${n.stale ? " (stale)" : ""} → ${reviewers(n, mention)}`, n.pr.url]),
     "Review queue is clear.",
   );
   section(
@@ -157,8 +166,8 @@ export function buildDigestMessage(d: TeamDigest, mention: (login: string) => st
   list(
     `:eyes: Needs review (${d.needsReview.length})`,
     d.needsReview.map(
-      ({ pr, requested, stale }) =>
-        `• <${pr.url}|${esc(pr.repo.split("/")[1])}#${pr.number}> ${esc(pr.title)}${stale ? " :hourglass_flowing_sand:" : ""} → ${requested.map((r) => (r.startsWith("@") ? r : mention(r))).join(" ")}`,
+      (n) =>
+        `• <${n.pr.url}|${esc(n.pr.repo.split("/")[1])}#${n.pr.number}> ${esc(n.pr.title)}${n.stale ? " :hourglass_flowing_sand:" : ""} → ${reviewers(n, mention)}`,
     ),
     "Review queue is clear.",
   );
