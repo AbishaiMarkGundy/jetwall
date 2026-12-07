@@ -7,7 +7,7 @@ import { IdentityConflictError, useSlackIdentities, useSlackIdentityChange } fro
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
 import { cx } from "@/lib/format";
 import { cleanHandle, MEMBER_ID_HELP, slackIdError } from "@/lib/slackIdentity";
-import type { SlackIdentitiesPayload } from "@/lib/slackIdentityApi";
+import { identityFor, type SlackIdentitiesPayload } from "@/lib/slackIdentityApi";
 import { Avatar, Button, Tip } from "../ui/primitives";
 import { useToast } from "../ui/Toast";
 
@@ -36,11 +36,28 @@ export function canEditLogin(data: SlackIdentitiesPayload | undefined, login: st
  * One person's Slack member ID and handle. Saving writes only this identity.
  * `compact`: no avatar and login (used inside other rows).
  */
-export function IdentityRow({ login, compact = false, autoFocus = false, onSaved }: { login: string; compact?: boolean; autoFocus?: boolean; onSaved?: () => void }) {
+export function IdentityRow({
+  login,
+  workspaceId,
+  workspaceName,
+  compact = false,
+  autoFocus = false,
+  onSaved,
+}: {
+  login: string;
+  /** The Slack workspace this ID is for (a team's own app's). Default: the server bot's. */
+  workspaceId?: string;
+  /** Shown before the inputs when set (several workspaces in one list). */
+  workspaceName?: string;
+  compact?: boolean;
+  autoFocus?: boolean;
+  onSaved?: () => void;
+}) {
   const ids = useSlackIdentities();
   const change = useSlackIdentityChange();
   const toast = useToast();
-  const current = ids.data?.identities[login.toLowerCase()] ?? null;
+  const current = identityFor(ids.data, login, workspaceId);
+  const ws = workspaceId && workspaceId !== "default" ? { workspaceId } : {};
   const [slackId, setSlackId] = useState<string | null>(null);
   const [handle, setHandle] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,7 +88,7 @@ export function IdentityRow({ login, compact = false, autoFocus = false, onSaved
     if (!s.valid || !ids.data) return;
     const id = idValue.trim();
     run(
-      { login, ...(id && id !== current?.slackId ? { slackId: id } : {}), ...(cleanHandle(handleValue) !== (current?.handle ?? "") ? { handle: cleanHandle(handleValue) } : {}), baseRev: ids.data.rev },
+      { login, ...ws, ...(id && id !== current?.slackId ? { slackId: id } : {}), ...(cleanHandle(handleValue) !== (current?.handle ?? "") ? { handle: cleanHandle(handleValue) } : {}), baseRev: ids.data.rev },
       `Saved ${ids.data.login?.toLowerCase() === login.toLowerCase() ? "your" : `${login}'s`} Slack ID`,
     );
   };
@@ -85,6 +102,7 @@ export function IdentityRow({ login, compact = false, autoFocus = false, onSaved
           aria-label={current ? "Has a Slack ID" : "No Slack ID: won't be tagged"}
           title={current ? "Has a Slack ID" : "No Slack ID: won't be tagged"}
         />
+        {workspaceName && <span className="w-24 truncate text-[11px] text-sub/80" title={`Slack workspace: ${workspaceName}`}>{workspaceName}</span>}
         {!compact && (
           <span className="flex w-36 min-w-0 items-center gap-1.5 font-mono text-xs">
             <Avatar login={login} size={16} />
@@ -132,7 +150,7 @@ export function IdentityRow({ login, compact = false, autoFocus = false, onSaved
             className="text-mute hover:text-fail"
             aria-label={`Remove ${login}'s Slack ID`}
             title="Remove Slack ID"
-            onClick={() => ids.data && window.confirm(`Remove ${login}'s Slack ID? They won't be tagged anymore.`) && run({ login, remove: true, baseRev: ids.data.rev }, `Removed ${login}'s Slack ID`)}
+            onClick={() => ids.data && window.confirm(`Remove ${login}'s Slack ID? They won't be tagged anymore.`) && run({ login, remove: true, ...ws, baseRev: ids.data.rev }, `Removed ${login}'s Slack ID`)}
           >
             <Trash2 className="size-3.5" />
           </button>
@@ -186,14 +204,18 @@ export function PrimaryTeamSelect({ login }: { login: string }) {
   );
 }
 
-/** "3 of 9 members have no Slack ID, so they won't be tagged." plus a row per member. */
-export function MemberIdentities({ members }: { members: string[] }) {
+/**
+ * "3 of 9 members have no Slack ID, so they won't be tagged." plus a row per member.
+ * `workspace`: the team's Slack workspace (its own app's), where these IDs apply.
+ */
+export function MemberIdentities({ members, workspace }: { members: string[]; workspace?: { id: string; name: string } | null }) {
   const ids = useSlackIdentities();
   if (!ids.data) return null;
   if (ids.data.backend === "none") {
     return <p className="text-[11px] text-mute">Slack IDs are kept in this browser only (no shared store): see Slack identity mapping below.</p>;
   }
-  const missing = members.filter((m) => !ids.data!.identities[m.toLowerCase()]);
+  const wsId = workspace?.id;
+  const missing = members.filter((m) => !identityFor(ids.data, m, wsId));
   return (
     <div>
       {missing.length > 0 && (
@@ -204,12 +226,17 @@ export function MemberIdentities({ members }: { members: string[] }) {
       <div className="divide-y divide-line/50">
         {members.map((m) => (
           <div key={m}>
-            <IdentityRow login={m} />
+            <IdentityRow login={m} workspaceId={wsId} />
             <PrimaryTeamSelect login={m} />
           </div>
         ))}
       </div>
-      <p className="mt-1 text-[11px] text-mute">{MEMBER_ID_HELP}. One ID per person, shared by all their teams.</p>
+      <p className="mt-1 text-[11px] text-mute">
+        {MEMBER_ID_HELP}.{" "}
+        {workspace && workspace.id !== ids.data.serverWorkspace?.id
+          ? `IDs here are for the ${workspace.name} workspace (this team's Slack app). Without one, the app looks people up by email.`
+          : "One ID per person per Slack workspace, shared by every team in it."}
+      </p>
     </div>
   );
 }
@@ -217,10 +244,15 @@ export function MemberIdentities({ members }: { members: string[] }) {
 /** Nav rail button: the signed-in user sets their own Slack ID. */
 export function MySlackId() {
   const ids = useSlackIdentities();
+  const { teams } = useWorkspaceConfig();
   const [open, setOpen] = useState(false);
   const login = ids.data?.login;
   if (!login || !ids.data || ids.data.backend === "none") return null;
-  const mine = ids.data.identities[login.toLowerCase()];
+  const mine = identityFor(ids.data, login);
+  // One row per Slack workspace among my teams' own apps, plus the server's.
+  const workspaces = new Map<string, string>();
+  if (ids.data.serverWorkspace) workspaces.set(ids.data.serverWorkspace.id, ids.data.serverWorkspace.name);
+  for (const t of teams) if (t.slackWorkspace && t.members.some((m) => m.toLowerCase() === login.toLowerCase())) workspaces.set(t.slackWorkspace.id, t.slackWorkspace.name);
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Tip side="right" label={mine ? `My Slack ID: ${mine.handle ? `@${mine.handle}` : mine.slackId}` : "My Slack ID: not set, so you won't be tagged"}>
@@ -245,7 +277,11 @@ export function MySlackId() {
               <X className="size-4" />
             </Dialog.Close>
           </div>
-          <IdentityRow login={login} autoFocus onSaved={() => setOpen(false)} />
+          {workspaces.size > 1 ? (
+            [...workspaces].map(([id, name], i) => <IdentityRow key={id} login={login} workspaceId={id} workspaceName={name} compact autoFocus={i === 0} />)
+          ) : (
+            <IdentityRow login={login} workspaceId={[...workspaces.keys()][0]} autoFocus onSaved={() => setOpen(false)} />
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -264,7 +300,7 @@ export function LocalMapImport() {
   const entries = Object.entries(config.slackMembers);
   const onTeam = new Set(teams.flatMap((t) => t.members.map((m) => m.toLowerCase())));
   const status = (login: string, m: { slackId?: string; email?: string }) => {
-    const shared = ids.data?.identities[login.toLowerCase()];
+    const shared = identityFor(ids.data, login);
     if (!onTeam.has(login.toLowerCase())) return { send: false, text: "not on any team" };
     if (!m.slackId) return { send: false, text: "email only: needs a member ID" };
     if (shared?.slackId === m.slackId) return { send: false, text: "already shared" };

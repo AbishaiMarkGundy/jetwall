@@ -3,7 +3,8 @@ import type { Nudge, NudgeKind } from "@/lib/nudges";
 import { registryPrimaryTeams, registryTeams } from "@/lib/server/registry";
 import { deliveryMembers } from "@/lib/server/slackMembers";
 import { resolveGitHubToken } from "@/lib/server/token";
-import { deliverNudge, describeRoute, resolveSlackTarget, routeNudge } from "@/lib/slack/send";
+import { deliverNudge, describeRoute, NO_DESTINATION, resolveSlackTarget, routeDeliveryOpts, routeNudge, routeWorkspace } from "@/lib/slack/send";
+import { serverBotWorkspace } from "@/lib/slack/workspace";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
 const KINDS = new Set<NudgeKind>(["STALE_PR", "UNADDRESSED_COMMENTS", "REVIEWER_FOLLOW_UP", "QUEUE_BLOCKER"]);
@@ -62,8 +63,8 @@ export async function POST(req: Request) {
   // Like digests and queue-blocker mirrors: the PR author's team (from the shared
   // registry, which holds its webhook server-side) first, else the server's or the
   // user's own Slack settings.
-  const [teams, primaryTeams] = await Promise.all([registryTeams(), registryPrimaryTeams()]);
-  const route = routeNudge(nudge, teams, resolveSlackTarget(config.slack), primaryTeams);
+  const [teams, primaryTeams, serverWs] = await Promise.all([registryTeams(), registryPrimaryTeams(), serverBotWorkspace()]);
+  const route = routeNudge(nudge, teams, resolveSlackTarget(config.slack), primaryTeams, serverWs);
   if (route.kind === "skipped") {
     return Response.json({ dryRun, nudge, skipped: true, route: describeRoute(route), deliveries: [], reason: `${route.team.name} has this kind of nudge turned off` });
   }
@@ -72,7 +73,7 @@ export async function POST(req: Request) {
   // webhook) requires a signed-in GitHub session in production, so a public
   // deployment can't be used as an open relay. User-supplied bot tokens /
   // webhooks are the caller's own.
-  const serverHeld = config.slack.mode === "server" || route.kind === "team-webhook";
+  const serverHeld = config.slack.mode === "server" || route.kind === "team-webhook" || route.kind === "team-bot";
   if (!dryRun && serverHeld && process.env.NODE_ENV === "production") {
     const { source } = await resolveGitHubToken(req);
     if (source !== "session") {
@@ -80,10 +81,15 @@ export async function POST(req: Request) {
     }
   }
   const appUrl = process.env.JETWALL_APP_URL || new URL(req.url).origin;
-  // Shared identities first, then the server's config, then this browser's own map.
-  const members = await deliveryMembers(config.slackMembers);
-  const workflowMentions = route.kind === "team-webhook" ? route.team.workflowMentions : undefined;
-  const result = await deliverNudge(nudge, members, route.target, { dryRun, appUrl, workflowMentions });
+  // Shared identities (for the workspace the post goes to) first, then the server's config, then this browser's own map.
+  const workspaceId = routeWorkspace(route, serverWs);
+  const members = await deliveryMembers(config.slackMembers, workspaceId);
+  const result = await deliverNudge(nudge, members, route.target, { dryRun, appUrl, workspaceId, ...routeDeliveryOpts(route) });
+  if (result.skipped) {
+    // Slack is optional: no destination is a result, not an error.
+    const reason = result.skipped === NO_DESTINATION && route.team ? `${route.team.name} has no Slack destination` : result.skipped;
+    return Response.json({ ...result, skipped: true, reason, route: describeRoute(route) });
+  }
   const ok = result.dryRun || result.deliveries.every((d) => d.ok);
   // `route.target` holds the webhook URL: only its description goes back to the browser.
   return Response.json({ ...result, route: describeRoute(route) }, { status: ok ? 200 : 207 });

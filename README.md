@@ -100,7 +100,7 @@ Median time to first review, median time to merge, merge queue wait, throughput,
 
 ### Slack
 - **Nudges.** Four types: Stale PR, Unaddressed Comments, Reviewer Follow-Up, and Merge Queue Blocker/Eviction.
-  - **Sending:** press `n` on any row to see a preview first. Delivery is a DM through a bot (users are resolved via `users.lookupByEmail`) or a post through a webhook. A nudge goes to the PR's team first (see [Slack routing](#slack-routing)): one post to the team's webhook (mentioning every recipient), or bot DMs with the team's channel as the fallback; otherwise to your Slack delivery settings. The nudge dialog shows where it goes and why (*Goes to Platform because it owns acme/api*) before you send. That team's notification toggles apply. Workflow Builder webhooks get one readable plain-text post (no Slack markup, links on their own lines) that tags up to five recipients (see [Slack identities](#slack-identities-and-mentions)).
+  - **Sending:** press `n` on any row to see a preview first. A nudge goes to the PR's team first (see [Slack routing](#slack-routing)): through a bot, **one post in the team's channel** that leads with every recipient as a real `<@ID>` mention (people without a Slack ID appear as plain `@handle`), plus optional DMs; or one post to the team's webhook. Otherwise it goes to your Slack delivery settings. The nudge dialog shows where it goes and why (*Goes to Platform because it owns acme/api*) before you send. That team's notification toggles apply. Workflow Builder webhooks get one readable plain-text post (no Slack markup, links on their own lines) that tags up to five recipients (see [Slack identities](#slack-identities-and-mentions)).
   - **Cooldowns:** manual nudges have a per-PR cooldown.
 - **Daily team digest.** A post to each team's channel covering the team's own repos (or, for a team that owns none, its members' PRs), titled with that scope (*Platform (24 repos) · daily digest*): sprint progress, needs-review (with @mentions and stale markers), blockers, ready-to-merge, and WIP-limit breaches. Preview it or post it from **Settings → Teams**.
 - **Per-team preferences.** Each team can switch off individual nudge types, and can mirror queue blockers into its team channel.
@@ -206,7 +206,20 @@ When OAuth is configured, jetwall is multi-user out of the box:
 > **Organizations with OAuth App restrictions:** an org owner must approve the jetwall OAuth App once (*Org settings → Third-party access*). Until then, members see only that org's public repos.
 
 ### Slack
-Choose a mode under **Settings → Slack delivery**. The default is **Server env**, which uses `SLACK_BOT_TOKEN` (scopes `chat:write`, `users:read.email`) or `SLACK_WEBHOOK_URL`. Alternatively, use your own bot token or webhook. Teams can set their own channel or webhook for digests, queue-blocker mirrors and manual nudges. In production, sending with the server's credentials or a team's webhook requires a signed-in session.
+Slack is optional: with no Slack destination, jetwall works the same and nudges and digests report *no Slack destination* instead of an error. Setup is complete without it.
+
+Choose a mode under **Settings → Slack delivery**. The default is **Server env**, which uses `SLACK_BOT_TOKEN` (scopes `chat:write`, `users:read`, `users:read.email`) or `SLACK_WEBHOOK_URL`. Alternatively, use your own bot token or webhook. Teams can set their own channel or webhook for digests, queue-blocker mirrors and manual nudges. In production, sending with the server's credentials, a team's webhook or a team's Slack app requires a signed-in session.
+
+#### A team's own Slack app
+Each team can bring its own Jetwall bot, in its own Slack workspace (**Settings → Teams → *team* → Slack app**):
+
+1. **Copy manifest** and create the app at api.slack.com/apps → *From a manifest*. It's named *Jetwall – &lt;team&gt;* and asks for `chat:write`, `users:read` and `users:read.email` only. Some organizations require an admin to approve new apps.
+2. Install it, copy the **Bot User OAuth Token** (`xoxb-…`), and `/invite @<bot>` to the team's channel.
+3. Paste the token, **Verify** (runs `auth.test` and shows the workspace and bot user), **Send test message** (*Jetwall is connected to this channel*), then Save or propose the team.
+
+The token is a secret, like a team webhook: it's stored only in the shared team store, browsers see a placeholder, it's never logged, and Slack error text is redacted (`xoxb-…`). History records only *Slack bot (set)* / *Slack bot (removed)*. Only the team's members or an approver can set, replace or remove it, and a new token is checked with Slack before it's saved. Slack errors come back with what to do: *Invite the app with `/invite @bot`* (`not_in_channel`, `channel_not_found`), *Reinstall the app and paste the new token* (`invalid_auth`, `token_revoked`), or the scope a `missing_scope` needs. With no token of its own, a team in the server bot's workspace shows *Using Jetwall's shared Slack app*.
+
+Every bot post (the team's app or the shared one) is **one `chat.postMessage` per nudge** in the team's channel, tagging everyone, uncapped and de-duplicated. **Also DM each tagged person** (`notify.dmRecipients`, off by default) adds DMs. A team with no channel gets no DMs unless it turns that on. The delivery result has one entry per recipient (`mentioned` true when tagged), sharing the post's outcome.
 
 #### Slack routing
 Every post about a PR (manual and scheduled nudges, queue-blocker mirrors, *prioritized* posts) goes to one team, chosen in this order:
@@ -216,10 +229,17 @@ Every post about a PR (manual and scheduled nudges, queue-blocker mirrors, *prio
 3. The **author's team**: their only team, or, if they're on several, the first that has a Slack channel or webhook.
 4. Otherwise the **default** Slack settings (server or your own).
 
+Then, for that team, the first destination that works (nudges, digests, queue-blocker mirrors and *prioritized* posts alike):
+
+1. The team's **own Slack app** + its channel (`route.kind: "team-bot"`).
+2. The **server bot** (`SLACK_BOT_TOKEN`) + its channel (`team-channel`), only if the team has no verified workspace or it's the server bot's.
+3. The team's **webhook** (`team-webhook`).
+4. The **default** destination, or *no Slack destination*.
+
 That team's notification toggles decide whether the post is sent. The nudge API reports the choice as `route.rule`: `repo-owner`, `primary-team`, `author-team` or `default`. Scheduled nudges use the same routing; a queue-blocker mirror is skipped when the nudge already went to that team's webhook.
 
 #### Slack identities and mentions
-jetwall needs each person's Slack **member ID** to tag them. It is stored in the shared team store, keyed by GitHub login: one person, one ID, across all teams.
+jetwall needs each person's Slack **member ID** to tag them. It is stored in the shared team store, keyed by GitHub login **and Slack workspace** (member IDs only mean something in their own workspace): a team with its own Slack app edits IDs for its workspace, and **My Slack ID** shows one row per workspace among your teams. IDs saved before workspaces are moved under the server bot's workspace (from `auth.test`) on the next write, or kept as `default` when there's no server bot. To tag someone, jetwall uses their saved ID for that workspace, else looks them up by email with the routed bot (`users.lookupByEmail`, caching only the member ID), else writes a plain `@handle`.
 
 - **Finding a member ID:** in Slack, click the person's name → **View full profile** → **⋮** → **Copy member ID**. It starts with `U` or `W` (for example `U012ABCDEF`). IDs starting with `T`, `E` or `C` are workspace or channel IDs and are refused.
 - **Who can set it:** anyone can set their own (**My Slack ID** in the sidebar). Members of a team can set IDs for their teammates in **Settings → Teams → *team* → Slack identities**. Approvers can set anyone's, and only approvers can remove someone else's. Saves use a revision like team edits (a stale save is refused), and History records who changed whose ID, never the ID itself.

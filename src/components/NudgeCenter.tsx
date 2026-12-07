@@ -11,6 +11,8 @@ import { cx, hoursLabel } from "@/lib/format";
 import { NUDGE_LABEL, nudgeKey, teamWants, type Nudge } from "@/lib/nudges";
 import type { SlackSettings, Team } from "@/lib/config";
 import { explainRoute, pickTeam } from "@/lib/teamRepos";
+import { uniqueLogins } from "@/lib/slackIdentity";
+import { teamWorkspaceId } from "@/lib/slackIdentityApi";
 import { buildNudgeMessage } from "@/lib/slack/blocks";
 import { Avatar, Button, Kbd, Pill } from "./ui/primitives";
 import { useToast } from "./ui/Toast";
@@ -18,16 +20,27 @@ import { withBase } from "@/lib/basePath";
 import { DEMO_ONLY } from "@/lib/demoOnly";
 
 /**
- * Where the server will send a nudge, as far as the browser can tell: the PR's team
- * (see pickTeam) when it has a webhook (the browser only sees that one is set, never
- * the URL), else the user's Slack settings.
+ * Where the server will send a nudge, as far as the browser can tell, in the server's
+ * order (see teamDestination): the PR's team's own Slack app + channel, the shared app +
+ * channel, its webhook (the browser only sees that a token or webhook is set, never the
+ * value); else the user's Slack settings.
  */
-function destinationLabel(nudge: Nudge, team: Team | null, slack: SlackSettings, demo: boolean): string {
-  if (demo) return "Demo mode: nothing will be sent";
+export function destinationLabel(nudge: Nudge, team: Team | null, slack: SlackSettings, demo: boolean, serverWs: { id: string } | null = null): string {
+  const label = routeLabel(nudge, team, slack, serverWs);
+  return demo ? `${label} · Demo mode: nothing will be sent` : label;
+}
+
+function routeLabel(nudge: Nudge, team: Team | null, slack: SlackSettings, serverWs: { id: string } | null): string {
   if (team && !teamWants(team, nudge.kind)) return `${team.name} has this nudge turned off`;
-  if (team?.slackWebhookUrl) return `Posts to ${team.name}'s Slack channel`;
-  if (slack.mode === "server") return team?.slackChannel ? `Server Slack bot: DMs, else ${team.slackChannel}` : "Using the server's Slack credentials";
-  return slack.mode === "bot" ? (team?.slackChannel ? `Slack bot DM, else ${team.slackChannel}` : "Slack bot DM") : "Slack incoming webhook";
+  const dms = team?.notify.dmRecipients ? " + DMs" : "";
+  if (team?.slackBotToken && team.slackChannel) return `Slack app: one post in ${team.slackChannel} tagging recipients${dms}`;
+  const sameWs = !team?.slackWorkspace || team.slackWorkspace.id === serverWs?.id;
+  const serverBot = slack.mode === "bot" || (slack.mode === "server" && !!serverWs);
+  if (team?.slackChannel && serverBot && sameWs) return `${slack.mode === "bot" ? "Your Slack bot" : "Jetwall's shared Slack app"}: one post in ${team.slackChannel} tagging recipients${dms}`;
+  if (team?.slackWebhookUrl) return `Posts to ${team.name}'s Slack channel (webhook)`;
+  if (team) return team.notify.dmRecipients && serverBot ? "Slack DMs to each recipient" : `${team.name} has no Slack destination: nothing is posted`;
+  if (slack.mode === "server") return "Using the server's Slack credentials";
+  return slack.mode === "bot" ? "Slack bot DM" : "Slack incoming webhook";
 }
 
 const NudgeCtx = createContext<(n: Nudge | null) => void>(() => {});
@@ -100,10 +113,22 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
   const { config, teams, nudgeLog, recordNudge } = useWorkspaceConfig();
   const toast = useToast();
 
-  const lookup = useIdentityLookup();
+  const identities = useSlackIdentities();
+  const primaryTeams = identities.data?.primaryTeams;
+  const choice = useMemo(() => (nudge ? pickTeam(nudge, teams, primaryTeams) : null), [nudge, teams, primaryTeams]);
+  // People's Slack IDs in the workspace this nudge posts into (the team's own app's, or the server's).
+  const workspaceId = teamWorkspaceId(choice?.team, identities.data);
+  const baseLookup = useIdentityLookup();
+  const lookup = useCallback((login: string) => baseLookup(login, workspaceId), [baseLookup, workspaceId]);
   const [adding, setAdding] = useState<string | null>(null);
   const mentions = useCallback(
-    (n: Nudge) => [...n.recipients.map((l) => (lookup(l).slackId ? `<@${lookup(l).slackId}>` : `@${l}`)), ...n.teams.map((t) => `@${t}`)],
+    (n: Nudge) => [
+      ...uniqueLogins(n.recipients).map((l) => {
+        const who = lookup(l);
+        return who.slackId ? `<@${who.slackId}>` : `@${who.handle || l}`;
+      }),
+      ...n.teams.map((t) => `@${t}`),
+    ],
     [lookup],
   );
 
@@ -171,11 +196,8 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
       setSending(false);
     }
   }, [nudge, sending, config, toast, recordNudge, key]);
-  const identities = useSlackIdentities();
   const canAdd = !!identities.data && identities.data.backend !== "none";
-  const primaryTeams = identities.data?.primaryTeams;
-  const choice = useMemo(() => (nudge ? pickTeam(nudge, teams, primaryTeams) : null), [nudge, teams, primaryTeams]);
-  const destination = nudge && choice ? destinationLabel(nudge, choice.team, config.slack, config.demoMode) : "";
+  const destination = nudge && choice ? destinationLabel(nudge, choice.team, config.slack, config.demoMode, identities.data?.serverWorkspace ?? null) : "";
   const why = nudge && choice ? explainRoute(choice, nudge) : "";
 
   useHotkeys({ "mod+enter": () => void send() }, !!nudge);
@@ -254,7 +276,7 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
                   })()}
                   {adding && (
                     <div className="rounded-md border border-line bg-panel-2/40 px-3 py-1">
-                      <IdentityRow login={adding} autoFocus onSaved={() => setAdding(null)} />
+                      <IdentityRow login={adding} workspaceId={workspaceId} autoFocus onSaved={() => setAdding(null)} />
                     </div>
                   )}
                   <BlockPreview blocks={preview.blocks as never[]} names={names} />

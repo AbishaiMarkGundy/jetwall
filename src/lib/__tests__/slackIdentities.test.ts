@@ -65,7 +65,7 @@ describe("Slack member IDs", () => {
 
   it("resolves shared identities first, then the server's config, then the browser's map", () => {
     const merged = resolveMembers(
-      { alice: { slackId: "USHARED01" } },
+      { alice: { default: { slackId: "USHARED01", updatedBy: "alice", updatedAt: "x" } } },
       { Alice: { slackId: "USERVER01" }, Bob: { slackId: "USERVER02" } },
       { alice: { slackId: "UBROWSER1" }, bob: { slackId: "UBROWSER2" }, carol: { slackId: "UBROWSER3" }, dave: {} },
     );
@@ -90,7 +90,8 @@ describe("POST /api/slack/identities", () => {
     login = "bob";
     expect((await post({ login: "bob", remove: true, baseRev: await rev() })).status).toBe(200);
     const { members } = (await registryBackend()!.readIdentities()).identities;
-    expect(members).toEqual({ carol: expect.objectContaining({ slackId: "U0CAROL03", handle: "carol", updatedBy: "admin" }) });
+    // No server bot: IDs are kept under "default" (unknown workspace).
+    expect(members).toEqual({ carol: { default: expect.objectContaining({ slackId: "U0CAROL03", handle: "carol", updatedBy: "admin" }) } });
   });
 
   it("rejects bad IDs with the right message", async () => {
@@ -103,7 +104,7 @@ describe("POST /api/slack/identities", () => {
     await set("alice", "U0ALICE01");
     const stale = await post({ login: "bob", slackId: "U0BOB0001", baseRev: 0 });
     expect(stale.status).toBe(409);
-    expect(stale.json.conflict).toMatchObject({ rev: 1, identities: { alice: { slackId: "U0ALICE01" } } });
+    expect(stale.json.conflict).toMatchObject({ rev: 1, identities: { alice: { default: { slackId: "U0ALICE01" } } }, serverWorkspace: null });
     expect(Object.keys((await registryBackend()!.readIdentities()).identities.members)).toEqual(["alice"]);
   });
 

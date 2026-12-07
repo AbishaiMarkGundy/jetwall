@@ -5,7 +5,7 @@ import { useCallback } from "react";
 import { withBase } from "@/lib/basePath";
 import { demoSlackIdentities, demoSlackIdentityChange } from "@/lib/demo";
 import { IdentityError } from "@/lib/slackIdentity";
-import type { SlackIdentitiesPayload, SlackIdentityImportResult, SlackIdentityRequest } from "@/lib/slackIdentityApi";
+import { identityFor, type SlackIdentitiesPayload, type SlackIdentityImportResult, type SlackIdentityRequest } from "@/lib/slackIdentityApi";
 import { ApiError } from "./useGitHubData";
 import { useWorkspaceConfig } from "./useWorkspaceConfig";
 
@@ -66,14 +66,17 @@ export function useSlackIdentityChange() {
   });
 }
 
-/** Look up a login: the shared identity first, then this browser's legacy map. */
+/**
+ * Look up a login in a Slack workspace (default: the server bot's): the shared identity
+ * first, then this browser's legacy map.
+ */
 export function useIdentityLookup() {
   const ids = useSlackIdentities();
   const { config } = useWorkspaceConfig();
   return useCallback(
-    (login: string): { slackId: string | null; handle: string | null; source: "shared" | "local" | null } => {
+    (login: string, workspaceId?: string): { slackId: string | null; handle: string | null; source: "shared" | "local" | null } => {
       const l = login.toLowerCase();
-      const shared = ids.data?.identities[l];
+      const shared = identityFor(ids.data, l, workspaceId);
       if (shared) return { slackId: shared.slackId, handle: shared.handle ?? null, source: "shared" };
       const local = Object.entries(config.slackMembers).find(([k]) => k.toLowerCase() === l)?.[1];
       if (local?.slackId) return { slackId: local.slackId, handle: null, source: "local" };

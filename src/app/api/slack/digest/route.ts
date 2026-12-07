@@ -3,7 +3,8 @@
 import { parseConfig } from "@/lib/config";
 import { runDigests } from "@/lib/server/digests";
 import { registryTeams } from "@/lib/server/registry";
-import { resolveGitHubToken, unauthorized } from "@/lib/server/token";
+import { errorResponse, resolveGitHubToken, unauthorized } from "@/lib/server/token";
+import { teamBotToken } from "@/lib/slack/send";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
 export async function POST(req: Request) {
@@ -16,7 +17,9 @@ export async function POST(req: Request) {
   const team = ((await registryTeams()) ?? config.teams).find((t) => t.id === body?.teamId) ?? config.teams.find((t) => t.id === body?.teamId);
   if (!team) return Response.json({ error: "Unknown team" }, { status: 400 });
   const dryRun = !!body?.dryRun;
-  if (!dryRun && config.slack.mode === "server" && !team.slackWebhookUrl && process.env.NODE_ENV === "production" && source !== "session") {
+  // The team's own Slack app token is server-held too.
+  const serverHeld = (config.slack.mode === "server" && !team.slackWebhookUrl) || !!teamBotToken(team);
+  if (!dryRun && serverHeld && process.env.NODE_ENV === "production" && source !== "session") {
     return Response.json({ error: "Sign in with GitHub to post with the server's Slack credentials" }, { status: 401 });
   }
   try {
@@ -29,8 +32,9 @@ export async function POST(req: Request) {
       slack: config.slack,
     });
     const run = runs[0];
-    return Response.json({ ...run, githubErrors }, { status: dryRun || run.delivery?.ok ? 200 : 207 });
+    // No Slack destination is a result, not an error: Slack is optional.
+    return Response.json({ ...run, githubErrors }, { status: dryRun || run.reason || run.delivery?.ok ? 200 : 207 });
   } catch (err) {
-    return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 502 });
+    return errorResponse(err, 502);
   }
 }

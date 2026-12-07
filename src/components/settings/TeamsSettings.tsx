@@ -5,7 +5,7 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, Download, Eye, G
 import { useEffect, useMemo, useState } from "react";
 import { useHistory, usePulls, useTeamMembersImport } from "@/hooks/useGitHubData";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
-import { useIdentityLookup } from "@/hooks/useSlackIdentities";
+import { useIdentityLookup, useSlackIdentities } from "@/hooks/useSlackIdentities";
 import { COLUMN_META } from "@/lib/board";
 import { BOARD_COLUMNS, LOGIN_RE, newTeam, parseWorkflowMentions, type Team, type TeamNotify } from "@/lib/config";
 import { buildDigestMessage, buildTeamDigest } from "@/lib/digest";
@@ -17,6 +17,7 @@ import {
   diffTeam,
   isEmptyPatch,
   patchFields,
+  REDACTED_BOT_TOKEN,
   REDACTED_WEBHOOK,
   type AuditEntry,
   type ProposalKind,
@@ -28,6 +29,7 @@ import { BlockPreview } from "../NudgeCenter";
 import { Button, Pill } from "../ui/primitives";
 import { useToast } from "../ui/Toast";
 import { MemberIdentities } from "../slack/IdentityEditor";
+import { TeamSlackApp } from "../slack/TeamSlackApp";
 import { ListEditor } from "../ui/ListEditor";
 import { withBase } from "@/lib/basePath";
 import { useScopedRepos } from "@/hooks/useGitHubData";
@@ -46,6 +48,7 @@ const NOTIFY_LABEL: Record<keyof TeamNotify, string> = {
   queueBlocker: "Merge queue blocker / eviction alerts",
   mirrorBlockersToChannel: "Mirror queue blockers to the team channel",
   prioritized: "Post when someone prioritizes a team PR on the Merge Queue page",
+  dmRecipients: "Slack app: also DM each tagged person",
 };
 
 export function TeamsSettings() {
@@ -56,6 +59,8 @@ export function TeamsSettings() {
   const [drafts, setDrafts] = useState<Record<string, Team>>({});
   const [bases, setBases] = useState<Record<string, Team>>({});
   const [removeHook, setRemoveHook] = useState<Record<string, boolean>>({});
+  const [removeBot, setRemoveBot] = useState<Record<string, boolean>>({});
+  const removeOpts = (id: string) => ({ removeWebhook: removeHook[id], removeSlackBot: removeBot[id] });
   const [conflicts, setConflicts] = useState<Record<string, { message: string; current: Team | null; showDiff: boolean }>>({});
   const [created, setCreated] = useState<Team[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -65,13 +70,14 @@ export function TeamsSettings() {
     [created, savedTeams, drafts],
   );
   const isNew = (id: string) => created.some((t) => t.id === id);
-  const dirty = (id: string) => isNew(id) || !!drafts[id] || !!removeHook[id];
+  const dirty = (id: string) => isNew(id) || !!drafts[id] || !!removeHook[id] || !!removeBot[id];
   /** Drop a team's draft, base and conflict (after saving, discarding or reloading). */
   const forget = (id: string) => {
     setCreated((c) => c.filter((t) => t.id !== id));
     setDrafts((d) => omit(d, id));
     setBases((b) => omit(b, id));
     setRemoveHook((r) => omit(r, id));
+    setRemoveBot((r) => omit(r, id));
     setConflicts((c) => omit(c, id));
   };
   const [openId, setOpenId] = useState<string | null>(null);
@@ -91,7 +97,7 @@ export function TeamsSettings() {
     else if (kind === "delete") body = { kind, teamId: team.id, baseRev: base?.rev ?? 0, note, apply };
     else {
       if (!base) return;
-      const patch = diffTeam(base, team, { removeWebhook: removeHook[team.id] });
+      const patch = diffTeam(base, team, removeOpts(team.id));
       if (isEmptyPatch(patch)) {
         forget(team.id);
         toast({ tone: "info", title: "Nothing changed" });
@@ -151,6 +157,7 @@ export function TeamsSettings() {
   };
 
   const lookup = useIdentityLookup();
+  const viewerLogin = useSlackIdentities().data?.login?.toLowerCase() ?? null;
   const mention = useMemo(() => {
     return (login: string) => {
       const id = lookup(login).slackId;
@@ -241,7 +248,7 @@ export function TeamsSettings() {
                     message={conflicts[t.id].message}
                     showDiff={conflicts[t.id].showDiff}
                     theirs={conflicts[t.id].current && bases[t.id] ? describeChange(bases[t.id], conflicts[t.id].current!, "update") : []}
-                    mine={bases[t.id] ? patchFields(diffTeam(bases[t.id], t, { removeWebhook: removeHook[t.id] })) : []}
+                    mine={bases[t.id] ? patchFields(diffTeam(bases[t.id], t, removeOpts(t.id))) : []}
                     onReload={() => {
                       forget(t.id);
                       refetchRegistry();
@@ -252,9 +259,9 @@ export function TeamsSettings() {
                         ? () => {
                             // Re-base my edits on the current team: same changed fields, its rev.
                             const current = conflicts[t.id].current!;
-                            const mine = diffTeam(bases[t.id] ?? current, t, { removeWebhook: removeHook[t.id] });
+                            const mine = diffTeam(bases[t.id] ?? current, t, removeOpts(t.id));
                             setBases((b) => ({ ...b, [t.id]: current }));
-                            setDrafts((d) => ({ ...d, [t.id]: applyTeamPatch(current, { ...mine, removeWebhook: undefined }) }));
+                            setDrafts((d) => ({ ...d, [t.id]: applyTeamPatch(current, { ...mine, removeWebhook: undefined, removeSlackBot: undefined }) }));
                             setConflicts((c) => omit(c, t.id));
                             refetchRegistry();
                           }
@@ -365,6 +372,25 @@ export function TeamsSettings() {
                 </div>
 
                 <div>
+                  <label className={label}>Slack app (optional)</label>
+                  <TeamSlackApp
+                    team={t}
+                    stored={(bases[t.id] ?? savedTeams.find((x) => x.id === t.id))?.slackBotToken === REDACTED_BOT_TOKEN}
+                    removing={!!removeBot[t.id]}
+                    saved={sharedTeams && !isNew(t.id)}
+                    shared={sharedTeams}
+                    canChange={canApply || (!!viewerLogin && t.members.some((m) => m.toLowerCase() === viewerLogin))}
+                    demo={config.demoMode}
+                    onToken={(slackBotToken) => setTeam(t.id, { slackBotToken })}
+                    onToggleRemove={() => {
+                      setRemoveBot((r) => (r[t.id] ? omit(r, t.id) : { ...r, [t.id]: true }));
+                      const saved = savedTeams.find((x) => x.id === t.id);
+                      if (!bases[t.id] && saved) setBases((b) => ({ ...b, [t.id]: saved }));
+                    }}
+                  />
+                </div>
+
+                <div>
                   <label className={label}>Mentions through a Slack workflow webhook</label>
                   <div className="flex flex-wrap items-start gap-3">
                     <select value={t.workflowMentions} onChange={(e) => setTeam(t.id, { workflowMentions: parseWorkflowMentions(e.target.value) })}
@@ -429,7 +455,7 @@ export function TeamsSettings() {
             {open && t.id !== "demo-open-source" && (
               <div className="border-t border-line p-3 text-xs">
                 <label className={label}>Slack identities</label>
-                <MemberIdentities members={t.members.slice(0, 60)} />
+                <MemberIdentities members={t.members.slice(0, 60)} workspace={t.slackWorkspace} />
               </div>
             )}
             {open && usingDemoTeams && (
@@ -456,7 +482,7 @@ export function TeamsSettings() {
                 <div className="p-4"><BlockPreview blocks={digest.msg.blocks as never[]} names={digest.names} /></div>
                 <div className="flex items-center gap-2 border-t border-line px-4 py-3">
                   <span className="text-[11px] text-mute">
-                    {config.demoMode ? "Demo mode: nothing will be sent" : `To ${digest.team.slackWebhookUrl ? "the team webhook" : digest.team.slackChannel || "the default Slack destination"}`}
+                    {config.demoMode ? "Demo mode: nothing will be sent" : `To ${digest.team.slackBotToken && digest.team.slackChannel ? `${digest.team.slackChannel} (team Slack app)` : digest.team.slackChannel || (digest.team.slackWebhookUrl ? "the team webhook" : "the default Slack destination, if any")}`}
                   </span>
                   <Button className="ml-auto" onClick={() => {
                     const blob = new Blob([JSON.stringify(digest.msg, null, 2)], { type: "application/json" });

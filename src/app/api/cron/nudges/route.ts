@@ -12,7 +12,8 @@ import { applyTeamPreferences, dueNudges } from "@/lib/nudges";
 import { buildNudgeMessage } from "@/lib/slack/blocks";
 import { cronAuthorized, resolveGitHubToken, serverGitHubToken } from "@/lib/server/token";
 import { cronWorkspace } from "@/lib/server/workspace";
-import { deliverNudge, describeRoute, memberIdFor, postChannelMessage, resolveSlackTarget, routeNudge, type Delivery } from "@/lib/slack/send";
+import { deliverNudge, describeRoute, memberIdFor, postChannelMessage, resolveSlackTarget, routeDeliveryOpts, routeNudge, routeWorkspace, teamDestination, type Delivery } from "@/lib/slack/send";
+import { serverBotWorkspace } from "@/lib/slack/workspace";
 import { registryPrimaryTeams } from "@/lib/server/registry";
 import { deliveryMembers } from "@/lib/server/slackMembers";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
@@ -46,24 +47,32 @@ async function handle(req: Request) {
   const due = applyTeamPreferences(dueNudges(pulls, config.sla, { windowMinutes, repeatEveryHours }), config.teams, primaryTeams);
   const target = resolveSlackTarget(null); // cron always uses server-side Slack credentials
   const appUrl = process.env.JETWALL_APP_URL || url.origin;
-  const members = await deliveryMembers(config.slackMembers);
+  const serverWs = await serverBotWorkspace();
+  const membersByWs = new Map<string, Promise<Awaited<ReturnType<typeof deliveryMembers>>>>();
+  const membersIn = (ws: string) => {
+    if (!membersByWs.has(ws)) membersByWs.set(ws, deliveryMembers(config.slackMembers, ws));
+    return membersByWs.get(ws)!;
+  };
 
   const results = await Promise.all(
     due.map(async (n) => {
       // Same routing as manual nudges: the repo's team, else the author's, else the server default.
-      const route = routeNudge(n, config.teams, target, primaryTeams);
+      const route = routeNudge(n, config.teams, target, primaryTeams, serverWs);
       if (route.kind === "skipped") return { nudge: n, deliveries: [], preview: undefined, mirror: null, route: describeRoute(route) };
-      const workflowMentions = route.kind === "team-webhook" ? route.team.workflowMentions : undefined;
-      const r = await deliverNudge(n, members, route.target, { dryRun, appUrl, workflowMentions });
+      const workspaceId = routeWorkspace(route, serverWs);
+      const members = await membersIn(workspaceId);
+      const r = await deliverNudge(n, members, route.target, { dryRun, appUrl, workspaceId, ...routeDeliveryOpts(route) });
       // Mirror merge-queue blockers into the team's channel, unless the nudge already went there.
-      const team = n.kind === "QUEUE_BLOCKER" && route.kind !== "team-webhook" ? route.team : null;
+      const team = n.kind === "QUEUE_BLOCKER" && route.kind === "default" ? route.team : null;
+      const dest = team ? teamDestination(team, target, serverWs) : null;
       let mirror: Delivery | null = null;
-      if (team?.notify.mirrorBlockersToChannel && (team.slackChannel || team.slackWebhookUrl)) {
+      if (team && dest && team.notify.mirrorBlockersToChannel) {
+        const ct = { botToken: dest.target.botToken, channel: dest.target.fallbackChannel, webhookUrl: dest.target.webhookUrl };
         mirror = dryRun
-          ? { recipient: team.slackChannel || "team webhook", via: "channel", ok: true }
+          ? { recipient: ct.channel || "team webhook", via: "channel", ok: true }
           : await postChannelMessage(
-              buildNudgeMessage(n, [`@${n.author}`], { appUrl }),
-              { botToken: target.botToken, channel: team.slackChannel || null, webhookUrl: team.slackWebhookUrl || null },
+              buildNudgeMessage(n, [memberIdFor(members, n.author) ? `<@${memberIdFor(members, n.author)}>` : `@${n.author}`], { appUrl }),
+              ct,
               { user: team.workflowMentions === "text-only" ? null : memberIdFor(members, n.author), mode: team.workflowMentions },
             );
       }

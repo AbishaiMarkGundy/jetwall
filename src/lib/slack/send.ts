@@ -1,10 +1,12 @@
 import "server-only";
 import { WebClient } from "@slack/web-api";
-import { type SlackMember, type SlackSettings, type Team, type WorkflowMentions } from "../config";
+import { BOT_TOKEN_RE, type SlackMember, type SlackSettings, type SlackWorkspace, type Team, type WorkflowMentions } from "../config";
 import { teamWants, type Nudge, type TeamMessageKind } from "../nudges";
-import { plainMention, type ResolvedMember } from "../slackIdentity";
+import { plainMention, uniqueLogins, type ResolvedMember } from "../slackIdentity";
+export { uniqueLogins };
 import { buildNudgeMessage, buildNudgePlainText, type SlackMessage } from "./blocks";
 import { pickTeam, type RouteRule } from "../teamRepos";
+import { redactTokens, slackFailure } from "./workspace";
 
 export interface SlackTarget {
   botToken: string | null;
@@ -24,16 +26,39 @@ export function isWorkflowWebhook(url: string): boolean {
   return /^https:\/\/hooks\.slack\.com\/(workflows|triggers)\//.test(url);
 }
 
+/** A team's own bot token, when it has a real one (not blank, not the redacted placeholder). */
+export const teamBotToken = (t: Team | null | undefined): string | null => (t && BOT_TOKEN_RE.test(t.slackBotToken ?? "") ? t.slackBotToken : null);
+
+export type TeamDestination = { kind: "team-bot" | "team-channel" | "team-webhook"; target: SlackTarget };
+
+/**
+ * Where a team's Slack posts go, first match wins:
+ *  1. team-bot: the team's own Slack app + its channel.
+ *  2. team-channel: the server bot (SLACK_BOT_TOKEN, or the caller's own bot) + the team's
+ *     channel, only when the team isn't in another workspace (no verified workspace, or
+ *     the same one as the server bot).
+ *  3. team-webhook: the team's incoming / workflow webhook.
+ * Null: the team has no destination of its own (the caller falls back to the default).
+ * In bot targets `fallbackChannel` is the channel the one post goes to.
+ */
+export function teamDestination(team: Team, base: SlackTarget, serverWs: SlackWorkspace | null | undefined): TeamDestination | null {
+  const own = teamBotToken(team);
+  if (own && team.slackChannel) return { kind: "team-bot", target: { botToken: own, webhookUrl: null, fallbackChannel: team.slackChannel } };
+  const sameWorkspace = !team.slackWorkspace || team.slackWorkspace.id === serverWs?.id;
+  if (base.botToken && team.slackChannel && sameWorkspace) return { kind: "team-channel", target: { botToken: base.botToken, webhookUrl: null, fallbackChannel: team.slackChannel } };
+  if (isValidWebhook(team.slackWebhookUrl)) return { kind: "team-webhook", target: { botToken: null, webhookUrl: team.slackWebhookUrl, fallbackChannel: null } };
+  return null;
+}
+
 /**
  * Where a PR's Slack post goes (manual nudges, cron, queue-blocker mirrors, "prioritized"
  * posts): the team pickTeam chooses (repo owner > author's primary team > author's
- * team > none), through its webhook, or its channel when there's a bot token; else
- * `base` (the server's or the user's own Slack settings). `skipped`: that team turned
- * this kind of post off. `rule` says why that team. Holds webhook URLs: never send it
- * to a browser (see describeRoute).
+ * team > none), through teamDestination; else `base` (the server's or the user's own
+ * Slack settings). `skipped`: that team turned this kind of post off. `rule` says why
+ * that team. Holds tokens and webhook URLs: never send it to a browser (see describeRoute).
  */
 export type NudgeRoute =
-  | { kind: "team-webhook" | "team-channel"; team: Team; target: SlackTarget; rule: RouteRule }
+  | { kind: TeamDestination["kind"]; team: Team; target: SlackTarget; rule: RouteRule }
   | { kind: "default"; team: Team | null; target: SlackTarget; rule: RouteRule }
   | { kind: "skipped"; team: Team; rule: RouteRule };
 
@@ -42,21 +67,39 @@ export function routeNudge(
   teams: Team[] | null,
   base: SlackTarget,
   primaryTeams?: Record<string, string> | null,
+  serverWs?: SlackWorkspace | null,
 ): NudgeRoute {
   const { team, rule } = pickTeam(nudge, teams, primaryTeams);
   if (team && !teamWants(team, nudge.kind)) return { kind: "skipped", team, rule };
-  if (team && isValidWebhook(team.slackWebhookUrl)) {
-    return { kind: "team-webhook", team, rule, target: { botToken: null, webhookUrl: team.slackWebhookUrl, fallbackChannel: null } };
-  }
-  if (team?.slackChannel && base.botToken) {
-    return { kind: "team-channel", team, rule, target: { botToken: base.botToken, webhookUrl: null, fallbackChannel: team.slackChannel } };
-  }
+  const dest = team ? teamDestination(team, base, serverWs) : null;
+  if (team && dest) return { ...dest, team, rule };
   return { kind: "default", team, rule, target: base };
 }
 
-/** What the browser may know about a route: the kind, team name and why, never a URL or token. */
+/** The Slack workspace a route posts into, for picking people's Slack IDs. "default": unknown / legacy. */
+export function routeWorkspace(r: NudgeRoute, serverWs: SlackWorkspace | null | undefined): string {
+  if (r.kind === "skipped") return r.team.slackWorkspace?.id ?? serverWs?.id ?? "default";
+  if (r.kind === "team-bot") return r.team.slackWorkspace?.id ?? "default";
+  if (r.kind === "team-webhook") return r.team.slackWorkspace?.id ?? serverWs?.id ?? "default";
+  return serverWs?.id ?? "default";
+}
+
+/** Delivery options that follow from a route: DMs, and whether a bot with no channel may DM. */
+export function routeDeliveryOpts(r: NudgeRoute): { workflowMentions?: WorkflowMentions; dmRecipients: boolean; dmWithoutChannel: boolean } {
+  if (r.kind === "skipped") return { dmRecipients: false, dmWithoutChannel: false };
+  const dms = !!r.team?.notify.dmRecipients;
+  return {
+    ...(r.kind === "team-webhook" ? { workflowMentions: r.team.workflowMentions } : {}),
+    dmRecipients: dms,
+    // No team: the server's (or the user's own) bot keeps DMing people when there's no channel.
+    // A team with no channel of its own: only when it asked for DMs.
+    dmWithoutChannel: r.team ? dms : true,
+  };
+}
+
+/** What the browser may know about a route: the kind, team name, channel and why, never a URL or token. */
 export function describeRoute(r: NudgeRoute): { kind: NudgeRoute["kind"]; team: string | null; channel: string | null; rule: RouteRule } {
-  return { kind: r.kind, team: r.team?.name ?? null, channel: r.kind === "team-channel" ? r.team.slackChannel : null, rule: r.rule };
+  return { kind: r.kind, team: r.team?.name ?? null, channel: r.kind === "team-channel" || r.kind === "team-bot" ? r.team.slackChannel : null, rule: r.rule };
 }
 
 /** Server env wins in "server" mode; otherwise the user's own (localStorage) settings. */
@@ -93,7 +136,12 @@ export interface NudgeResult {
   nudge: Nudge;
   preview: SlackMessage;
   deliveries: Delivery[];
+  /** Nothing was sent, and that's fine (e.g. "no Slack destination"). */
+  skipped?: string;
 }
+
+/** The result when a team (or the whole instance) has no Slack destination. Not an error: Slack is optional. */
+export const NO_DESTINATION = "no Slack destination";
 
 type Members = Record<string, SlackMember | ResolvedMember>;
 
@@ -102,18 +150,42 @@ export function memberFor(members: Members, login: string): SlackMember | undefi
   return k ? members[k] : undefined;
 }
 
-export async function resolveSlackId(client: WebClient | null, member: SlackMember | undefined): Promise<string | null> {
+// Email lookups, per workspace: "workspace:login" → Slack member ID. Only member IDs
+// are cached (never tokens or emails); misses aren't, so a fixed email works next time.
+const emailIds = new Map<string, string>();
+const EMAIL_CACHE_MAX = 5000;
+
+/** Tests: forget cached email lookups. */
+export function resetEmailLookupCache() {
+  emailIds.clear();
+}
+
+/**
+ * A person's Slack member ID: the saved one, else users.lookupByEmail with the routed
+ * bot (the team's own token, or the server's), else null (they get a plain "@handle").
+ */
+export async function resolveSlackId(client: WebClient | null, member: SlackMember | undefined, cacheKey?: string): Promise<string | null> {
   if (member?.slackId) return member.slackId;
   if (client && member?.email) {
+    const key = cacheKey ? `${cacheKey}:${member.email.toLowerCase()}` : null;
+    const hit = key ? emailIds.get(key) : undefined;
+    if (hit) return hit;
     try {
       const res = await client.users.lookupByEmail({ email: member.email });
-      return res.user?.id ?? null;
+      const id = res.user?.id ?? null;
+      if (id && key) {
+        if (emailIds.size >= EMAIL_CACHE_MAX) emailIds.clear();
+        emailIds.set(key, id);
+      }
+      return id;
     } catch {
       return null;
     }
   }
   return null;
 }
+
+
 
 /** POST JSON to a webhook; never throws. */
 async function postJson(url: string, body: unknown): Promise<{ ok: boolean; status: number; detail: string }> {
@@ -181,28 +253,40 @@ export function workflowPost(
   };
 }
 
-export async function deliverNudge(
-  nudge: Nudge,
-  members: Members,
-  target: SlackTarget,
-  opts: { dryRun?: boolean; appUrl?: string; workflowMentions?: WorkflowMentions } = {},
-): Promise<NudgeResult> {
+export interface DeliverOpts {
+  dryRun?: boolean;
+  appUrl?: string;
+  workflowMentions?: WorkflowMentions;
+  /** Bot routes: also DM each tagged person after the channel post. */
+  dmRecipients?: boolean;
+  /** Bot routes with no channel: DM people instead (no team, or the team asked for DMs). Default true. */
+  dmWithoutChannel?: boolean;
+  /** The Slack workspace the route posts into (email-lookup cache key). */
+  workspaceId?: string;
+}
+
+export async function deliverNudge(nudge: Nudge, members: Members, target: SlackTarget, opts: DeliverOpts = {}): Promise<NudgeResult> {
   const dryRun = !!opts.dryRun;
+  // One client per call, from the routed token (the team's own or the server's).
   const bot = target.botToken ? new WebClient(target.botToken) : null;
   // Destinations that aren't a team's (the user's or server's own webhook) keep one text post.
   const workflowMode: WorkflowMentions = opts.workflowMentions ?? "text-only";
 
-  // Resolve every recipient to a Slack user id where possible.
+  // Resolve every recipient (once each) to a Slack user id where possible.
   const resolved = await Promise.all(
-    nudge.recipients.map(async (login) => ({ login, slackId: await resolveSlackId(bot, memberFor(members, login)) })),
+    uniqueLogins(nudge.recipients).map(async (login) => ({ login, slackId: await resolveSlackId(bot, memberFor(members, login), opts.workspaceId ?? "default") })),
   );
-  const mentionFor = (r: { login: string; slackId: string | null }) => (r.slackId ? `<@${r.slackId}>` : `@${r.login}`);
+  const plainOf = (login: string) => plainMention(members as Record<string, ResolvedMember>, login);
+  const mentionFor = (r: { login: string; slackId: string | null }) => (r.slackId ? `<@${r.slackId}>` : plainOf(r.login));
+  // Everyone, uncapped, ahead of the message: tagged people and plain "@handle"s, then GitHub teams.
   const allMentions = [...resolved.map(mentionFor), ...nudge.teams.map((t) => `@${t}`)];
   const preview = buildNudgeMessage(nudge, allMentions, opts);
   const workflow = !bot && isValidWebhook(target.webhookUrl) && isWorkflowWebhook(target.webhookUrl);
-
-  const plainOf = (login: string) => plainMention(members as Record<string, ResolvedMember>, login);
   const post = workflow && resolved.length ? workflowPost(resolved, buildNudgePlainText(nudge, opts), workflowMode, plainOf) : null;
+
+  if (bot) return deliverWithBot(bot, nudge, resolved, target.fallbackChannel, preview, opts, mentionFor);
+
+  if (!target.webhookUrl) return { dryRun, nudge, preview, deliveries: [], skipped: NO_DESTINATION };
 
   if (dryRun) {
     if (post) return { dryRun, nudge, preview, deliveries: [{ recipient: "webhook", via: "webhook", ok: true, mentioned: post.mentioned, unmapped: post.unmapped }] };
@@ -210,57 +294,11 @@ export async function deliverNudge(
       dryRun,
       nudge,
       preview,
-      deliveries: resolved.map((r) => ({
-        recipient: r.login,
-        via: bot ? (r.slackId ? "dm" : target.fallbackChannel ? "channel" : "none") : target.webhookUrl ? "webhook" : "none",
-        ok: true,
-        slackUserId: r.slackId ?? undefined,
-        mentioned: !!r.slackId,
-      })),
+      deliveries: resolved.map((r) => ({ recipient: r.login, via: "webhook", ok: true, slackUserId: r.slackId ?? undefined, mentioned: !workflow && !!r.slackId })),
     };
   }
 
   const deliveries: Delivery[] = [];
-
-  if (bot) {
-    const unresolved: string[] = [];
-    for (const r of resolved) {
-      if (!r.slackId) {
-        unresolved.push(r.login);
-        continue;
-      }
-      const msg = buildNudgeMessage(nudge, [mentionFor(r)], opts);
-      try {
-        await bot.chat.postMessage({ channel: r.slackId, text: msg.text, blocks: msg.blocks as never });
-        deliveries.push({ recipient: r.login, via: "dm", ok: true, slackUserId: r.slackId, mentioned: true });
-      } catch (err) {
-        deliveries.push({ recipient: r.login, via: "dm", ok: false, slackUserId: r.slackId, mentioned: false, error: errMsg(err) });
-      }
-    }
-    const channelMentions = [...unresolved.map((l) => `@${l}`), ...nudge.teams.map((t) => `@${t}`)];
-    if (channelMentions.length) {
-      if (target.fallbackChannel) {
-        const msg = buildNudgeMessage(nudge, channelMentions, opts);
-        try {
-          await bot.chat.postMessage({ channel: target.fallbackChannel, text: msg.text, blocks: msg.blocks as never });
-          deliveries.push(...unresolved.map((l) => ({ recipient: l, via: "channel" as const, ok: true, mentioned: false })));
-        } catch (err) {
-          deliveries.push(...unresolved.map((l) => ({ recipient: l, via: "channel" as const, ok: false, mentioned: false, error: errMsg(err) })));
-        }
-      } else {
-        deliveries.push(
-          ...unresolved.map((l) => ({
-            recipient: l,
-            via: "none" as const,
-            ok: false,
-            mentioned: false,
-            error: "No Slack ID or email mapped for this GitHub login, and no SLACK_FALLBACK_CHANNEL set",
-          })),
-        );
-      }
-    }
-    return { dryRun, nudge, preview, deliveries };
-  }
 
   if (isValidWebhook(target.webhookUrl)) {
     const url = target.webhookUrl;
@@ -289,19 +327,73 @@ export async function deliverNudge(
     return { dryRun, nudge, preview, deliveries };
   }
 
-  deliveries.push({
-    recipient: "slack",
-    via: "none",
-    ok: false,
-    error: target.webhookUrl
-      ? "Webhook URL must be an https://hooks.slack.com/ URL"
-      : "Slack is not configured: set a bot token or webhook in Settings, or SLACK_BOT_TOKEN / SLACK_WEBHOOK_URL on the server",
-  });
+  deliveries.push({ recipient: "slack", via: "none", ok: false, error: "Webhook URL must be an https://hooks.slack.com/ URL" });
   return { dryRun, nudge, preview, deliveries };
 }
 
-function errMsg(err: unknown) {
-  return err instanceof Error ? err.message : String(err);
+/**
+ * A bot route. With a channel: exactly one chat.postMessage that tags everyone, then
+ * (opts.dmRecipients) a DM to each tagged person. Every recipient gets a delivery entry
+ * sharing the post's result. No channel: DMs only when allowed, else "no Slack destination".
+ */
+async function deliverWithBot(
+  bot: WebClient,
+  nudge: Nudge,
+  resolved: { login: string; slackId: string | null }[],
+  channel: string | null,
+  preview: SlackMessage,
+  opts: DeliverOpts,
+  mentionFor: (r: { login: string; slackId: string | null }) => string,
+): Promise<NudgeResult> {
+  const dryRun = !!opts.dryRun;
+  const deliveries: Delivery[] = [];
+  const dm = async (r: { login: string; slackId: string | null }) => {
+    if (!r.slackId) return;
+    if (dryRun) {
+      deliveries.push({ recipient: r.login, via: "dm", ok: true, slackUserId: r.slackId, mentioned: true });
+      return;
+    }
+    const msg = buildNudgeMessage(nudge, [mentionFor(r)], opts);
+    try {
+      await bot.chat.postMessage({ channel: r.slackId, text: msg.text, blocks: msg.blocks as never });
+      deliveries.push({ recipient: r.login, via: "dm", ok: true, slackUserId: r.slackId, mentioned: true });
+    } catch (err) {
+      deliveries.push({ recipient: r.login, via: "dm", ok: false, slackUserId: r.slackId, mentioned: false, error: errMsg(err) });
+    }
+  };
+
+  if (channel) {
+    let ok = true;
+    let error: string | undefined;
+    if (!dryRun) {
+      try {
+        await bot.chat.postMessage({ channel, text: preview.text, blocks: preview.blocks as never });
+      } catch (err) {
+        ok = false;
+        const f = slackFailure(err);
+        error = f.hint ? `${f.error}: ${f.hint}` : f.error;
+      }
+    }
+    for (const r of resolved) {
+      deliveries.push({ recipient: r.login, via: "channel", ok, slackUserId: r.slackId ?? undefined, mentioned: ok && !!r.slackId, ...(error ? { error } : {}) });
+    }
+    if (!resolved.length) deliveries.push({ recipient: channel, via: "channel", ok, ...(error ? { error } : {}) });
+    if (ok && opts.dmRecipients) for (const r of resolved) await dm(r);
+    return { dryRun, nudge, preview, deliveries };
+  }
+
+  if (opts.dmWithoutChannel === false) return { dryRun, nudge, preview, deliveries: [], skipped: NO_DESTINATION };
+  // No channel (a personal bot, or a team that asked for DMs): one DM each.
+  for (const r of resolved) {
+    if (r.slackId) await dm(r);
+    else deliveries.push({ recipient: r.login, via: "none", ok: false, mentioned: false, error: "No Slack ID or email mapped for this GitHub login, and no channel to post in" });
+  }
+  return { dryRun, nudge, preview, deliveries };
+}
+
+/** Error text safe to return or log: Slack tokens redacted. */
+export function errMsg(err: unknown) {
+  return redactTokens(err instanceof Error ? err.message : String(err));
 }
 
 export interface ChannelTarget {
@@ -311,12 +403,22 @@ export interface ChannelTarget {
 }
 
 /**
- * Post one message to a channel: per-team webhook first, then bot + channel.
+ * Post one message to a channel: bot + channel first (the team's own app or the
+ * server's, as routed), then the team webhook.
  * Workflow webhooks get the plain-text copy; `user` (a member ID) fills the team's user
  * variable (`user1`, or `user` in single mode) when the post is about one person.
  * Digests have no single person: text only.
  */
 export async function postChannelMessage(msg: SlackMessage, target: ChannelTarget, opts: { user?: string | null; mode?: WorkflowMentions } = {}): Promise<Delivery> {
+  if (target.botToken && target.channel) {
+    try {
+      await new WebClient(target.botToken).chat.postMessage({ channel: target.channel, text: msg.text, blocks: msg.blocks as never });
+      return { recipient: target.channel, via: "channel", ok: true };
+    } catch (err) {
+      const f = slackFailure(err);
+      return { recipient: target.channel, via: "channel", ok: false, error: f.hint ? `${f.error}: ${f.hint}` : f.error };
+    }
+  }
   if (isValidWebhook(target.webhookUrl)) {
     const body = isWorkflowWebhook(target.webhookUrl)
       ? { text: msg.plainText ?? msg.text, ...(opts.user ? workflowUserFields(opts.mode ?? "slots", [opts.user]) : {}) }
@@ -326,27 +428,28 @@ export async function postChannelMessage(msg: SlackMessage, target: ChannelTarge
       ? { recipient: "webhook", via: "webhook", ok: true, ...(opts.user ? { mentioned: true, slackUserId: opts.user } : {}) }
       : { recipient: "webhook", via: "webhook", ok: false, error: `Webhook responded ${res.status}${res.detail ? `: ${res.detail}` : ""}` };
   }
-  if (target.botToken && target.channel) {
-    try {
-      await new WebClient(target.botToken).chat.postMessage({ channel: target.channel, text: msg.text, blocks: msg.blocks as never });
-      return { recipient: target.channel, via: "channel", ok: true };
-    } catch (err) {
-      return { recipient: target.channel, via: "channel", ok: false, error: errMsg(err) };
-    }
-  }
-  return { recipient: target.channel ?? "slack", via: "none", ok: false, error: "No team webhook, or no bot token + channel, configured" };
+  return { recipient: target.channel ?? "slack", via: "none", ok: false, error: NO_DESTINATION };
+}
+
+/** The channel target for a route (digests, mirrors, "prioritized" posts). Null: nowhere to post. */
+export function channelTargetFor(r: NudgeRoute): ChannelTarget | null {
+  if (r.kind === "skipped") return null;
+  const t = r.target;
+  if (t.botToken && t.fallbackChannel) return { botToken: t.botToken, channel: t.fallbackChannel, webhookUrl: null };
+  if (isValidWebhook(t.webhookUrl)) return { botToken: null, channel: null, webhookUrl: t.webhookUrl };
+  return null;
 }
 
 /** Build a mention function that resolves GitHub logins to Slack users once. */
-export async function mentionResolver(logins: string[], members: Members, botToken: string | null) {
+export async function mentionResolver(logins: string[], members: Members, botToken: string | null, workspaceId = "default") {
   const bot = botToken ? new WebClient(botToken) : null;
   const ids = new Map<string, string | null>();
   await Promise.all(
-    [...new Set(logins.map((l) => l.toLowerCase()))].map(async (l) => ids.set(l, await resolveSlackId(bot, memberFor(members, l)))),
+    [...new Set(logins.map((l) => l.toLowerCase()))].map(async (l) => ids.set(l, await resolveSlackId(bot, memberFor(members, l), workspaceId))),
   );
   return (login: string) => {
     const id = ids.get(login.toLowerCase());
-    return id ? `<@${id}>` : `@${login}`;
+    return id ? `<@${id}>` : plainMention(members as Record<string, ResolvedMember>, login);
   };
 }
 

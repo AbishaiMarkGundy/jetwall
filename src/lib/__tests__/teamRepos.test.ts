@@ -1,3 +1,4 @@
+import { parseIdentities } from "../slackIdentity";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -239,7 +240,9 @@ describe("POST /api/teams/repos and team edits", () => {
     const before = await doc();
     expect((await assign("acme/api", "platform")).status).toBe(200);
     const after = await doc();
-    for (const k of ["priorities", "slackIdentities", "repos", "proposals"]) expect(after[k], k).toEqual(before[k]);
+    for (const k of ["priorities", "repos", "proposals"]) expect(after[k], k).toEqual(before[k]);
+    // Identities: the same people and IDs (an older flat entry is now read as the "default" workspace's).
+    expect(parseIdentities(after.slackIdentities)).toEqual(parseIdentities(before.slackIdentities));
     // Other teams: unchanged (an older team just gains its default empty repo list).
     const untouched = (d: { teams: Team[] }) => d.teams.filter((t) => t.id !== "platform").map((t) => parseTeam(t));
     expect(untouched(after)).toEqual(untouched(before));

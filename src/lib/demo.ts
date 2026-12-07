@@ -6,6 +6,7 @@ import { applyRankChange, parseRankChange, prunePriorities, RankError, type Prio
 import type { MergeRankPayload, MergeRankRequest } from "./mergeRankApi";
 import { applyIdentityChange, IdentityError, importIdentities, parseIdentityChange, teammatesOf, type SlackIdentities } from "./slackIdentity";
 import type { SlackIdentitiesPayload, SlackIdentityImportResult, SlackIdentityRequest } from "./slackIdentityApi";
+import { REDACTED_BOT_TOKEN } from "./teamRegistry";
 import snapshotMeta from "./demo-snapshot/meta.json";
 import type {
   MergedPullRequest,
@@ -32,6 +33,9 @@ const QUEUE_ENABLED = new Set<string>(["gridworks/api", "gridworks/web"]);
 
 export const DEMO_TEAM = ["mira", "dex", "noor", "kai", "rhea", "omar", "lena"];
 
+/** The example Slack workspace in Demo Mode (Platform's verified Slack app). */
+export const DEMO_SLACK_WORKSPACE = { id: "T0DEMOGRID", name: "Gridworks", botUserId: "U0DEMOBOT1" };
+
 /** Two demo teams so team inboxes, sprint boards and digests have data. */
 export const DEMO_TEAMS: Team[] = [
   {
@@ -39,6 +43,9 @@ export const DEMO_TEAMS: Team[] = [
     id: "demo-platform",
     githubTeam: "gridworks/platform",
     slackChannel: "#platform-eng",
+    // Platform connected its own Slack app (the token itself never reaches a browser).
+    slackBotToken: REDACTED_BOT_TOKEN,
+    slackWorkspace: { ...DEMO_SLACK_WORKSPACE },
     sprint: { lengthDays: 14, anchor: "2026-01-05", namePrefix: "Platform" },
     wipLimits: { needs_review: 3, in_review: 4, approved: 3 },
     repos: ["gridworks/api", "gridworks/infra"],
@@ -477,6 +484,7 @@ export async function demoMergeRankChange(body: MergeRankRequest): Promise<Merge
 
 let identities: SlackIdentities | null = null;
 
+
 function seedIdentities(now = Date.now()): SlackIdentities {
   // Most sample people have a member ID; kai, omar and you don't yet, so the
   // "won't be tagged" hints have something to show.
@@ -490,7 +498,7 @@ function seedIdentities(now = Date.now()): SlackIdentities {
   const at = ago(72, now);
   return {
     rev: ids.length,
-    members: Object.fromEntries(ids.map(([login, slackId, handle]) => [login, { slackId, handle, updatedBy: login, updatedAt: at }])),
+    members: Object.fromEntries(ids.map(([login, slackId, handle]) => [login, { [DEMO_SLACK_WORKSPACE.id]: { slackId, handle, updatedBy: login, updatedAt: at } }])),
     // rhea is on Platform and Web: her PRs in repos no team owns go to Web.
     primaryTeams: { rhea: "demo-web" },
     audit: ids.map(([login]) => ({ at, by: login, login, field: "slackId (set)" })),
@@ -500,7 +508,14 @@ function seedIdentities(now = Date.now()): SlackIdentities {
 const identityStore = () => (identities ??= seedIdentities());
 const sampleTeams = () => DEMO_TEAMS.filter((t) => t.id !== "demo-open-source");
 const identityPayload = (s: SlackIdentities): SlackIdentitiesPayload => ({
-  identities: Object.fromEntries(Object.entries(s.members).map(([k, v]) => [k, { slackId: v.slackId, ...(v.handle ? { handle: v.handle } : {}), updatedAt: v.updatedAt, updatedBy: v.updatedBy }])),
+  identities: Object.fromEntries(
+    Object.entries(s.members).map(([k, byWs]) => [
+      k,
+      Object.fromEntries(Object.entries(byWs).map(([ws, v]) => [ws, { slackId: v.slackId, ...(v.handle ? { handle: v.handle } : {}), updatedAt: v.updatedAt, updatedBy: v.updatedBy }])),
+    ]),
+  ),
+  // The demo's "shared Slack app" lives in the same workspace as Platform's own app.
+  serverWorkspace: { id: DEMO_SLACK_WORKSPACE.id, name: DEMO_SLACK_WORKSPACE.name },
   primaryTeams: s.primaryTeams,
   rev: s.rev,
   login: DEMO_VIEWER.login,
