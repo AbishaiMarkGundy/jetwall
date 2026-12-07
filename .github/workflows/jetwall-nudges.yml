@@ -8,10 +8,15 @@
 # Two runs:
 #   hourly       unaddressed comments, reviewer follow-ups, merge-queue blockers
 #                (weekdays, at :07 UTC).
-#   stale-daily  every stale PR, once a day at 9:30 AM America/Chicago, every day.
-#                GitHub's cron is UTC only, so it's scheduled at both 14:30 and
-#                15:30 UTC and only the one that's 9:30 in Chicago today goes
-#                ahead (CDT in summer, CST in winter).
+#   stale-daily  every stale PR, on your schedule: default 9:30 AM every day in
+#                America/Chicago. Change it with repository variables (Settings →
+#                Secrets and variables → Actions → Variables):
+#                  JETWALL_STALE_CRON  5-field cron, e.g. "0 10 * * 1-5"
+#                  JETWALL_STALE_TZ    IANA zone, e.g. "Europe/Berlin"
+#                GitHub's cron is UTC-only and can't read variables, so this runs
+#                every 15 minutes and jetwall sends only when your cron fired in
+#                the last 15 minutes (in your zone, DST included). Schedule times
+#                on a quarter hour (:00/:15/:30/:45) for the least delay.
 #
 # Setup (repo → Settings → Secrets and variables → Actions):
 #   secrets.JETWALL_URL     e.g. https://jetwall.your-team.dev
@@ -24,8 +29,7 @@ name: jetwall nudges
 on:
   schedule:
     - cron: "7 * * * 1-5" # hourly at :07, weekdays (UTC)
-    - cron: "30 14 * * *" # 9:30 CDT (daily stale reminder)
-    - cron: "30 15 * * *" # 9:30 CST (daily stale reminder)
+    - cron: "*/15 * * * *" # stale reminder check (sends only at JETWALL_STALE_CRON)
   workflow_dispatch:
     inputs:
       run:
@@ -70,6 +74,8 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
           SCHEDULE: ${{ github.event.schedule }}
           RUN: ${{ inputs.run }}
+          STALE_CRON: ${{ vars.JETWALL_STALE_CRON || '30 9 * * *' }}
+          STALE_TZ: ${{ vars.JETWALL_STALE_TZ || 'America/Chicago' }}
         run: |
           set -euo pipefail
           if [ -z "${JETWALL_URL}" ] || [ -z "${CRON_SECRET}" ]; then
@@ -78,19 +84,15 @@ jobs:
           fi
           case "${SCHEDULE}" in
             "7 * * * 1-5") RUN=hourly ;;
-            "30 14 * * *"|"30 15 * * *")
-              RUN=stale-daily
-              # Only the schedule that is 9:30 in Chicago today goes ahead: 14:30 UTC
-              # under CDT (-0500), 15:30 UTC under CST (-0600). Keyed on the offset, not
-              # the clock, so a late-starting Actions run still goes ahead.
-              if [ "$(TZ=America/Chicago date +%z)" = "-0500" ]; then WANT="30 14 * * *"; else WANT="30 15 * * *"; fi
-              if [ "${SCHEDULE}" != "${WANT}" ]; then
-                echo "Not 9:30 in Chicago on this schedule (${SCHEDULE}): the other daily run handles it"; exit 0
-              fi ;;
+            "*/15 * * * *") RUN=stale-check ;;
           esac
           RUN="${RUN:-hourly}"
           # Stale PRs get one daily reminder; the hourly run handles everything else.
-          if [ "${RUN}" = "stale-daily" ]; then
+          # stale-check: jetwall sends only if STALE_CRON fired in the last 15 min.
+          # stale-daily (by hand): send now.
+          if [ "${RUN}" = "stale-check" ]; then
+            OPTS='{kinds: ["STALE_PR"], stale: "all", cron: env.STALE_CRON, timeZone: env.STALE_TZ, windowMinutes: 15}'
+          elif [ "${RUN}" = "stale-daily" ]; then
             OPTS='{kinds: ["STALE_PR"], stale: "all"}'
           else
             OPTS='{excludeKinds: ["STALE_PR"], windowMinutes: (env.WINDOW_MINUTES | tonumber)}'
@@ -105,5 +107,5 @@ jobs:
             "${JETWALL_URL%/}/api/cron/nudges?dryRun=${DRY_RUN}" \
             -H "Authorization: Bearer ${CRON_SECRET}" \
             -H "Content-Type: application/json" \
-            --data "${BODY}" | tee result.json | jq '{dryRun, scanned, nudges: [.nudges[] | {kind, pr, recipients, reason}]}'
+            --data "${BODY}" | tee result.json | jq '{dryRun, scanned, skipped, reason, nudges: [.nudges[] | {kind, pr, recipients, reason}]}'
           echo "### jetwall ${RUN}: $(jq '.nudges | length' result.json) nudge(s), dry run: ${DRY_RUN}" >> "$GITHUB_STEP_SUMMARY"
