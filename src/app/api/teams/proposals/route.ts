@@ -1,7 +1,7 @@
 import { resolveActor } from "@/lib/server/actor";
 import { crossSiteResponse, isCrossSite } from "@/lib/server/sameOrigin";
 import { channelError, isEmptyPatch, parseIncomingTeam, parseTeamPatch } from "@/lib/teamRegistry";
-import { readRegistry, redactTeam, registryBackend } from "@/lib/server/registry";
+import { readRegistry, redactProposal, redactTeam, registryBackend } from "@/lib/server/registry";
 import { TeamConflictError, type Change } from "@/lib/server/registry/store";
 import { errorResponse, unauthorized } from "@/lib/server/token";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
@@ -52,7 +52,8 @@ export async function POST(req: Request) {
       return Response.json({ applied: true, registry: await readRegistry(actor) });
     }
     const proposal = await backend.propose(actor, change);
-    return Response.json({ proposal, registry: await readRegistry(actor) });
+    // Secrets (a new webhook URL or Slack app token) never go back to the browser.
+    return Response.json({ proposal: redactProposal(proposal), registry: await readRegistry(actor) });
   } catch (err) {
     if (err instanceof TeamConflictError) {
       return Response.json({ error: err.message, conflict: { current: err.current ? redactTeam(err.current) : null } }, { status: 409 });

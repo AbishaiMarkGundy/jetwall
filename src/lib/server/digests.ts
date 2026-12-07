@@ -3,7 +3,9 @@ import type { SlackSettings, Team, WorkspaceConfig } from "@/lib/config";
 import { buildDigestMessage, buildTeamDigest } from "@/lib/digest";
 import { createGitHubClient, fetchMergedHistory, fetchScopedPullRequests, parseRepos } from "@/lib/github/fetchers";
 import type { SlackMessage } from "@/lib/slack/blocks";
-import { mentionResolver, plainMentionResolver, postChannelMessage, resolveSlackTarget, type Delivery } from "@/lib/slack/send";
+import { mentionResolver, NO_DESTINATION, plainMentionResolver, postChannelMessage, resolveSlackTarget, teamDestination, type ChannelTarget, type Delivery } from "@/lib/slack/send";
+import { serverBotWorkspace } from "@/lib/slack/workspace";
+import { DEFAULT_WORKSPACE } from "@/lib/slackIdentity";
 import { deliveryMembers } from "./slackMembers";
 
 export interface DigestRun {
@@ -12,6 +14,8 @@ export interface DigestRun {
   channel: string | null;
   summary: string;
   delivery: Delivery | null;
+  /** Set when nothing was sent on purpose (e.g. "no Slack destination"). */
+  reason?: string;
   preview?: SlackMessage;
 }
 
@@ -35,30 +39,40 @@ export async function runDigests(opts: {
   const [pulls, history] = await Promise.all([fetchScopedPullRequests(client, repos), fetchMergedHistory(client, repos, longest)]);
   const target = resolveSlackTarget(opts.slack ?? null);
   const fallbackWebhook = opts.slack ? null : target.webhookUrl;
-  // Shared identities, then the server's config, then the caller's (browser) map.
-  const members = await deliveryMembers(config.slackMembers);
-  const plain = plainMentionResolver(members);
+  const serverWs = await serverBotWorkspace();
 
   const runs = await Promise.all(
     teams.map(async (team): Promise<DigestRun> => {
+      // Same tiers as nudges: the team's own Slack app, the server bot + its channel,
+      // its webhook; else the default channel / webhook.
+      const dest = teamDestination(team, target, serverWs);
+      const channelTarget: ChannelTarget | null = dest
+        ? { botToken: dest.target.botToken, channel: dest.target.fallbackChannel, webhookUrl: dest.target.webhookUrl }
+        : (target.botToken && target.fallbackChannel) || fallbackWebhook
+          ? { botToken: target.botToken, channel: target.fallbackChannel, webhookUrl: fallbackWebhook }
+          : null;
+      const workspaceId =
+        dest?.kind === "team-bot" ? (team.slackWorkspace?.id ?? DEFAULT_WORKSPACE) : (team.slackWorkspace?.id ?? serverWs?.id ?? DEFAULT_WORKSPACE);
+      // Shared identities (for that workspace), then the server's config, then the caller's (browser) map.
+      const members = await deliveryMembers(config.slackMembers, workspaceId);
+      const plain = plainMentionResolver(members);
       const digest = buildTeamDigest(team, pulls.pulls, history.merged, config.sla);
       const logins = [
         ...digest.needsReview.flatMap((n) => n.requested),
         ...digest.blockers.map((b) => b.card.author),
         ...digest.readyToMerge.map((p) => p.author.login),
       ].filter((l) => !l.startsWith("@"));
-      const mention = await mentionResolver(logins, members, target.botToken);
+      const mention = await mentionResolver(logins, members, channelTarget?.botToken ?? null, workspaceId);
       // Digests are for the whole team: no `user` variable, "@handle"s in the text.
       const msg = buildDigestMessage(digest, mention, appUrl, plain);
-      const channelTarget = {
-        botToken: target.botToken,
-        channel: team.slackChannel || target.fallbackChannel,
-        webhookUrl: team.slackWebhookUrl || fallbackWebhook,
-      };
+      const channel = dest?.kind === "team-webhook" ? "team webhook" : channelTarget?.channel && channelTarget.botToken ? channelTarget.channel : channelTarget?.webhookUrl ? "default webhook" : null;
+      if (!channelTarget) {
+        return { team: team.name, teamId: team.id, channel: null, summary: msg.text, delivery: null, reason: NO_DESTINATION, ...(dryRun ? { preview: msg } : {}) };
+      }
       return {
         team: team.name,
         teamId: team.id,
-        channel: team.slackWebhookUrl ? "team webhook" : channelTarget.channel ?? (fallbackWebhook ? "default webhook" : null),
+        channel,
         summary: msg.text,
         delivery: dryRun ? null : await postChannelMessage(msg, channelTarget),
         ...(dryRun ? { preview: msg } : {}),

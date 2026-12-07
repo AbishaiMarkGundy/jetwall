@@ -1,8 +1,11 @@
 // Who each GitHub login is in Slack, shared by everyone on the instance.
 //
-// One person, one identity, across all teams: keyed by lowercase GitHub login.
-// jetwall has no bot to look IDs up, so people enter their Slack member ID (and,
-// optionally, a handle to show). Stored in the shared registry doc next to teams,
+// Keyed by lowercase GitHub login, then by Slack workspace: teams can run their own
+// Slack app in their own workspace, and a member ID only means something in the
+// workspace it came from. "default" holds IDs saved before workspaces were known
+// (moved under the server bot's workspace once that's known, see migrateWorkspace).
+// People enter their Slack member ID (and, optionally, a handle to show); bots can
+// also find people by email. Stored in the shared registry doc next to teams,
 // with its own revision and audit log (field names only, never values).
 //
 // Pure: the server applies changes with it, Demo Mode does the same in memory.
@@ -20,14 +23,16 @@ export interface IdentityAuditEntry {
   at: string;
   by: string;
   login: string;
+  /** The Slack workspace the ID is for. Older entries have none ("default"). */
+  workspace?: string;
   /** e.g. "slackId (set)", "handle (removed)". Never the values. */
   field: string;
 }
 
 export interface SlackIdentities {
   rev: number;
-  /** Keyed by lowercase GitHub login. */
-  members: Record<string, SlackIdentity>;
+  /** Lowercase GitHub login → workspace id ("T…", or "default") → identity. */
+  members: Record<string, Record<string, SlackIdentity>>;
   /**
    * Lowercase login → team id: where this person's PRs go when they're on several
    * teams and no team owns the repo. Same edit rules as the Slack ID.
@@ -44,6 +49,11 @@ export const IDENTITY_AUDIT_MAX = 200;
 export const MEMBER_ID_HELP = "In Slack: click the person's name → View full profile → ⋮ → Copy member ID";
 
 const MEMBER_ID_RE = /^[UW][A-Z0-9]{6,}$/;
+
+/** Where IDs live when no workspace is known. */
+export const DEFAULT_WORKSPACE = "default";
+const WORKSPACE_RE = /^[TE][A-Z0-9]{6,20}$/;
+export const isWorkspaceKey = (v: unknown): v is string => v === DEFAULT_WORKSPACE || (typeof v === "string" && WORKSPACE_RE.test(v));
 
 /** Why `raw` isn't a Slack member ID, or null. Blank is an error: callers handle "remove" separately. */
 export function slackIdError(raw: unknown): string | null {
@@ -71,18 +81,33 @@ const lc = (s: string) => s.toLowerCase();
 /** Lenient: older docs have none, junk entries are dropped. Never throws. */
 export function parseIdentities(raw: unknown): SlackIdentities {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const members: Record<string, SlackIdentity> = {};
+  const members: Record<string, Record<string, SlackIdentity>> = {};
   const src = o.members && typeof o.members === "object" ? (o.members as Record<string, unknown>) : {};
-  for (const [login, v] of Object.entries(src)) {
+  const entry = (v: unknown): SlackIdentity | null => {
     const e = v as Record<string, unknown> | null;
-    if (!LOGIN_RE.test(login) || !e || typeof e !== "object" || slackIdError(e.slackId)) continue;
+    if (!e || typeof e !== "object" || slackIdError(e.slackId)) return null;
     const handle = cleanHandle(e.handle);
-    members[lc(login)] = {
+    return {
       slackId: String(e.slackId).trim(),
       ...(handle ? { handle } : {}),
       updatedBy: typeof e.updatedBy === "string" ? e.updatedBy.slice(0, 60) : "",
       updatedAt: typeof e.updatedAt === "string" ? e.updatedAt.slice(0, 40) : "",
     };
+  };
+  for (const [login, v] of Object.entries(src)) {
+    if (!LOGIN_RE.test(login) || !v || typeof v !== "object") continue;
+    // Before workspaces: { slackId, handle, … } directly. Now: { [workspace]: { slackId, … } }.
+    const byWs: Record<string, SlackIdentity> = {};
+    if ("slackId" in v) {
+      const e = entry(v);
+      if (e) byWs[DEFAULT_WORKSPACE] = e;
+    } else {
+      for (const [ws, x] of Object.entries(v as Record<string, unknown>)) {
+        const e = isWorkspaceKey(ws) ? entry(x) : null;
+        if (e) byWs[ws] = e;
+      }
+    }
+    if (Object.keys(byWs).length) members[lc(login)] = { ...members[lc(login)], ...byWs };
   }
   const audit = (Array.isArray(o.audit) ? o.audit : [])
     .filter((a): a is IdentityAuditEntry => {
@@ -97,6 +122,35 @@ export function parseIdentities(raw: unknown): SlackIdentities {
   return { rev: Number.isInteger(rev) && rev >= 0 ? rev : 0, members, primaryTeams, audit };
 }
 
+/**
+ * IDs saved before workspaces ("default") belong to the server bot's workspace: move
+ * them there. An ID already saved for that workspace wins. Same object when nothing moves.
+ */
+export function migrateWorkspace(s: SlackIdentities, serverWorkspaceId: string | null | undefined): SlackIdentities {
+  if (!serverWorkspaceId || !isWorkspaceKey(serverWorkspaceId) || serverWorkspaceId === DEFAULT_WORKSPACE) return s;
+  let moved = false;
+  const members: SlackIdentities["members"] = {};
+  for (const [login, byWs] of Object.entries(s.members)) {
+    if (!byWs[DEFAULT_WORKSPACE]) {
+      members[login] = byWs;
+      continue;
+    }
+    moved = true;
+    const { [DEFAULT_WORKSPACE]: legacy, ...rest } = byWs;
+    members[login] = { ...rest, [serverWorkspaceId]: rest[serverWorkspaceId] ?? legacy };
+  }
+  return moved ? { ...s, members } : s;
+}
+
+/**
+ * A login's identity in one workspace. With no server workspace known, "default" (IDs
+ * from before workspaces) stands in for any workspace.
+ */
+export function identityIn<T>(byWs: Record<string, T> | undefined, workspaceId: string, serverWorkspaceId?: string | null): T | undefined {
+  if (!byWs) return undefined;
+  return byWs[workspaceId] ?? (!serverWorkspaceId || workspaceId === serverWorkspaceId ? byWs[DEFAULT_WORKSPACE] : undefined);
+}
+
 // ── Changes ──────────────────────────────────────────────────────────────────
 
 export interface IdentityChange {
@@ -108,6 +162,8 @@ export interface IdentityChange {
   /** Set the person's primary team; null clears it. Omit to leave it. */
   primaryTeamId?: string | null;
   remove?: true;
+  /** The Slack workspace the ID is for ("T…"); "default" when unknown. */
+  workspaceId?: string;
   baseRev: number;
 }
 
@@ -117,8 +173,10 @@ export function parseIdentityChange(body: unknown): IdentityChange | { error: st
   if (!LOGIN_RE.test(login)) return { error: "Expected a GitHub login" };
   if (!Number.isInteger(o.baseRev) || (o.baseRev as number) < 0) return { error: "Expected baseRev. Reload and try again." };
   const baseRev = o.baseRev as number;
-  if (o.remove === true) return { login, remove: true, baseRev };
-  const change: IdentityChange = { login, baseRev };
+  if (o.workspaceId !== undefined && !isWorkspaceKey(o.workspaceId)) return { error: "Expected a Slack workspace id (T…)" };
+  const ws = o.workspaceId && o.workspaceId !== DEFAULT_WORKSPACE ? { workspaceId: o.workspaceId as string } : {};
+  if (o.remove === true) return { login, remove: true, baseRev, ...ws };
+  const change: IdentityChange = { login, baseRev, ...ws };
   if (o.slackId !== undefined) {
     const err = slackIdError(o.slackId);
     if (err) return { error: err };
@@ -184,9 +242,10 @@ export function applyIdentityChange(
   if (c.baseRev !== s.rev) throw new IdentityError(STALE_IDENTITIES, 409);
   if (!canEditIdentity(actor.login, c.login, teams, actor.approver, !!c.remove)) throw new IdentityError(denyMessage(c.login, !!c.remove), 403);
   const key = lc(c.login);
-  const cur = s.members[key];
+  const ws = c.workspaceId ?? DEFAULT_WORKSPACE;
+  const cur = s.members[key]?.[ws];
   const entries: IdentityAuditEntry[] = [];
-  const log = (field: string) => entries.push({ at: now, by: actor.login, login: key, field });
+  const log = (field: string) => entries.push({ at: now, by: actor.login, login: key, field, ...(ws !== DEFAULT_WORKSPACE ? { workspace: ws } : {}) });
   const members = { ...s.members };
   const primaryTeams = { ...s.primaryTeams };
 
@@ -208,7 +267,10 @@ export function applyIdentityChange(
 
   if (c.remove) {
     if (!cur) throw new IdentityError(`${c.login} has no Slack ID to remove`, 400);
-    delete members[key];
+    const { [ws]: _gone, ...rest } = members[key];
+    void _gone;
+    if (Object.keys(rest).length) members[key] = rest;
+    else delete members[key];
     log("slackId (removed)");
     if (cur.handle) log("handle (removed)");
   } else if (c.slackId !== undefined || c.handle !== undefined) {
@@ -219,7 +281,7 @@ export function applyIdentityChange(
     else if (cur.slackId !== slackId) log("slackId (changed)");
     const before = entries.length;
     if ((cur?.handle ?? "") !== (handle ?? "")) log(`handle (${!cur?.handle ? "set" : handle ? "changed" : "removed"})`);
-    if (!cur || cur.slackId !== slackId || entries.length > before) members[key] = { slackId, ...(handle ? { handle } : {}), updatedBy: actor.login, updatedAt: now };
+    if (!cur || cur.slackId !== slackId || entries.length > before) members[key] = { ...members[key], [ws]: { slackId, ...(handle ? { handle } : {}), updatedBy: actor.login, updatedAt: now } };
   }
   if (!entries.length) return s; // nothing changed: no new revision
   return { rev: s.rev + 1, members, primaryTeams, audit: [...s.audit, ...entries].slice(-IDENTITY_AUDIT_MAX) };
@@ -236,6 +298,7 @@ export function importIdentities(
   actor: { login: string; approver: boolean },
   teams: readonly Team[],
   now: string,
+  workspaceId?: string,
 ): { next: SlackIdentities; imported: string[]; rejected: { login: string; reason: string }[] } {
   if (baseRev !== s.rev) throw new IdentityError(STALE_IDENTITIES, 409);
   const onTeams = new Set(teams.flatMap((t) => t.members.map(lc)));
@@ -259,7 +322,13 @@ export function importIdentities(
     }
     try {
       const before = next;
-      next = applyIdentityChange(next, { login, slackId: String(e.slackId).trim(), ...(e.handle ? { handle: cleanHandle(e.handle) } : {}), baseRev: next.rev }, actor, teams, now);
+      next = applyIdentityChange(
+        next,
+        { login, slackId: String(e.slackId).trim(), ...(e.handle ? { handle: cleanHandle(e.handle) } : {}), ...(workspaceId && workspaceId !== DEFAULT_WORKSPACE ? { workspaceId } : {}), baseRev: next.rev },
+        actor,
+        teams,
+        now,
+      );
       if (next !== before) imported.push(lc(login));
     } catch (x) {
       rejected.push({ login, reason: x instanceof Error ? x.message : String(x) });
@@ -275,23 +344,46 @@ export function importIdentities(
 export type ResolvedMember = SlackMember & { handle?: string };
 
 /**
- * One map for delivery, highest priority first: the shared identities, then the
- * server's JETWALL_CONFIG slackMembers, then a browser's own (legacy) map.
+ * One map for delivery in one Slack workspace, highest priority first: the shared
+ * identity saved for that workspace, then the server's JETWALL_CONFIG slackMembers, then
+ * a browser's own (legacy) map. The legacy maps' member IDs are the server workspace's,
+ * so in another workspace only their emails are used (a bot looks those up).
  * Keys are lowercase logins.
  */
 export function resolveMembers(
-  shared: Record<string, Pick<SlackIdentity, "slackId" | "handle">> | null | undefined,
+  shared: SlackIdentities["members"] | null | undefined,
   server: Record<string, SlackMember> | null | undefined,
   browser: Record<string, SlackMember> | null | undefined,
+  workspaceId: string = DEFAULT_WORKSPACE,
+  serverWorkspaceId?: string | null,
 ): Record<string, ResolvedMember> {
   const out: Record<string, ResolvedMember> = {};
+  const home = workspaceId === DEFAULT_WORKSPACE || !serverWorkspaceId || workspaceId === serverWorkspaceId;
   const layer = (m: Record<string, ResolvedMember> | null | undefined) => {
-    for (const [login, v] of Object.entries(m ?? {})) if (v && (v.slackId || v.email)) out[lc(login)] = { ...v };
+    for (const [login, v] of Object.entries(m ?? {})) {
+      if (!v) continue;
+      const use = home ? v : v.email ? { email: v.email } : null;
+      if (use && (use.slackId || use.email)) out[lc(login)] = { ...use };
+    }
   };
   layer(browser);
   layer(server);
-  layer(shared as Record<string, ResolvedMember> | null | undefined);
+  for (const [login, byWs] of Object.entries(shared ?? {})) {
+    const e = identityIn(byWs, workspaceId, serverWorkspaceId);
+    if (e) out[lc(login)] = { ...out[lc(login)], slackId: e.slackId, ...(e.handle ? { handle: e.handle } : {}) };
+  }
   return out;
+}
+
+/** Recipients once each (case-insensitive), in order. */
+export function uniqueLogins(logins: readonly string[]): string[] {
+  const seen = new Set<string>();
+  return logins.filter((l) => {
+    const k = l.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 /** How a login appears in plain text: "@handle" when known, else "@login". */

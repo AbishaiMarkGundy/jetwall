@@ -1,19 +1,22 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { parseConfig, type Team } from "@/lib/config";
+import { BOT_TOKEN_RE, parseConfig, type SlackWorkspace, type Team } from "@/lib/config";
 import {
   applyProposal,
   applyTeamPatch,
   AUDIT_MAX,
   PATCH_FIELDS,
   patchFields,
+  REDACTED_BOT_TOKEN,
   REDACTED_WEBHOOK,
+  touchesBotToken,
   type AuditEntry,
   type TeamPatch,
   type TeamProposal,
 } from "@/lib/teamRegistry";
 import { EMPTY_PRIORITIES, parsePriorities, type Priorities } from "@/lib/mergeRank";
-import { EMPTY_IDENTITIES, parseIdentities, type SlackIdentities } from "@/lib/slackIdentity";
+import { EMPTY_IDENTITIES, migrateWorkspace, parseIdentities, type SlackIdentities } from "@/lib/slackIdentity";
+import { authTest, serverBotWorkspace } from "@/lib/slack/workspace";
 import { assignRepo, claimRepos, ownerOf, repoDiff, repoKey, reposField, type RepoMove } from "@/lib/teamRepos";
 import { cleanTeams, isApprover, type Actor, type Backend } from "./index";
 
@@ -81,9 +84,48 @@ export function parseDoc(raw: unknown): RegistryDoc {
   };
 }
 
-/** Keep a stored webhook when the browser sends back the redacted placeholder. */
+/** Keep a stored webhook / bot token when the browser sends back the redacted placeholder. */
 export function mergeSecrets(incoming: Team, existing: Team | undefined): Team {
-  return incoming.slackWebhookUrl === REDACTED_WEBHOOK ? { ...incoming, slackWebhookUrl: existing?.slackWebhookUrl ?? "" } : incoming;
+  let out = incoming.slackWebhookUrl === REDACTED_WEBHOOK ? { ...incoming, slackWebhookUrl: existing?.slackWebhookUrl ?? "" } : incoming;
+  if (out.slackBotToken === REDACTED_BOT_TOKEN) out = { ...out, slackBotToken: existing?.slackBotToken ?? "", slackWorkspace: existing?.slackWorkspace ?? null };
+  return out;
+}
+
+/** A new team's secrets: placeholders (nothing stored yet) become blank. */
+const freshSecrets = (t: Team): Team => ({
+  ...t,
+  slackWebhookUrl: t.slackWebhookUrl === REDACTED_WEBHOOK ? "" : t.slackWebhookUrl,
+  slackBotToken: BOT_TOKEN_RE.test(t.slackBotToken ?? "") ? t.slackBotToken : "",
+  slackWorkspace: null,
+});
+
+/** Not allowed (403). Never carries a token. */
+export class TeamForbiddenError extends Error {
+  status = 403 as const;
+  constructor(message: string) {
+    super(message);
+    this.name = "TeamForbiddenError";
+  }
+}
+
+/** Only the team's members, or an approver, may connect or remove a team's Slack app. */
+export function checkBotPermission(actor: Actor, team: Pick<Team, "name" | "members">) {
+  if (isApprover(actor.login)) return;
+  if (team.members.some((m) => m.toLowerCase() === actor.login.toLowerCase())) return;
+  throw new TeamForbiddenError(`Only ${team.name}'s members or an approver can change its Slack app`);
+}
+
+/** The new bot token a change carries, if any. */
+function newBotToken(c: { kind: string; team?: Team; patch?: TeamPatch }): string | null {
+  if (c.kind === "create") return c.team && BOT_TOKEN_RE.test(c.team.slackBotToken ?? "") ? c.team.slackBotToken : null;
+  return c.kind === "update" && c.patch?.slackBotToken && BOT_TOKEN_RE.test(c.patch.slackBotToken) ? c.patch.slackBotToken : null;
+}
+
+/** auth.test a token before it's saved: its workspace, or an error with what to do (never the token). */
+async function verifyBotToken(token: string): Promise<SlackWorkspace> {
+  const r = await authTest(token);
+  if (!r.ok) throw new Error(`Slack didn't accept the bot token (${r.error})${r.hint ? `: ${r.hint}` : ""}`);
+  return { id: r.id, name: r.name, botUserId: r.botUserId };
 }
 
 /** The team changed since the edit (or proposal) was based on it. Carries the current team. */
@@ -152,15 +194,17 @@ function settleLosers(teams: Team[], losers: RepoMove[], at: string, by: string,
 }
 
 /** Applies `c` to the doc: rev check, merge, rev bump and an audit entry. */
-function applyChange(d: RegistryDoc, c: Change | { kind: "legacy-update"; teamId: string; team: Team }, by: string, proposedBy?: string): RegistryDoc {
+function applyChange(d: RegistryDoc, c: Change | { kind: "legacy-update"; teamId: string; team: Team }, by: string, proposedBy?: string, workspace?: SlackWorkspace | null): RegistryDoc {
   let teams: Team[];
   let entry: Omit<AuditEntry, "at" | "by" | "proposedBy">;
   let losers: RepoMove[] = [];
   if (c.kind === "create") {
-    const team: Team = { ...c.team, id: c.teamId, slackWebhookUrl: c.team.slackWebhookUrl === REDACTED_WEBHOOK ? "" : c.team.slackWebhookUrl, rev: 1 };
+    const team: Team = { ...freshSecrets(c.team), id: c.teamId, rev: 1 };
+    if (team.slackBotToken && workspace) team.slackWorkspace = workspace;
     checkAssignable(d, team.repos);
     ({ teams, losers } = claimRepos(applyProposal(d.teams, { kind: "create", teamId: c.teamId, team }), team, undefined));
     const fields = team.slackWebhookUrl ? ["created", "slackWebhookUrl (set)"] : ["created"];
+    if (team.slackBotToken) fields.push("Slack bot (set)");
     if (team.repos.length) fields.push(reposField(team.repos.length, 0));
     entry = { teamId: c.teamId, team: team.name, action: "create", fields };
   } else if (c.kind === "delete") {
@@ -183,6 +227,7 @@ function applyChange(d: RegistryDoc, c: Change | { kind: "legacy-update"; teamId
       if (c.team.slackWebhookUrl && c.team.slackWebhookUrl !== REDACTED_WEBHOOK) patch.slackWebhookUrl = c.team.slackWebhookUrl;
     }
     const next = { ...applyTeamPatch(cur, patch), rev: revOf(cur) + 1 };
+    if (patch.slackBotToken && workspace) next.slackWorkspace = workspace;
     checkAssignable(d, next.repos, cur.repos);
     ({ teams, losers } = claimRepos(d.teams.map((t) => (t.id === c.teamId ? next : t)), next, cur));
     const { added, removed } = repoDiff(cur.repos, next.repos);
@@ -227,12 +272,14 @@ export function docBackend(storage: DocStorage): Backend {
       return d.priorities;
     },
     readIdentities: async () => {
-      const d = await storage.read();
-      return { identities: d.slackIdentities, teams: d.teams };
+      const [d, ws] = await Promise.all([storage.read(), serverBotWorkspace()]);
+      // IDs saved before workspaces read as the server bot's (saved that way on the next write).
+      return { identities: migrateWorkspace(d.slackIdentities, ws?.id), teams: d.teams };
     },
     async updateIdentities(fn) {
       // Only `slackIdentities` changes. `fn` sees the current teams (for permissions).
-      const d = await storage.update((doc) => ({ ...doc, slackIdentities: fn(doc.slackIdentities, doc.teams) }));
+      const ws = await serverBotWorkspace();
+      const d = await storage.update((doc) => ({ ...doc, slackIdentities: fn(migrateWorkspace(doc.slackIdentities, ws?.id), doc.teams) }));
       return d.slackIdentities;
     },
     async addRepos(actor: Actor, repos: string[], teamId?: string | null) {
@@ -294,9 +341,11 @@ export function docBackend(storage: DocStorage): Backend {
         let team: Team;
         if (c.kind === "create") {
           applyProposal(d.teams, { kind: "create", teamId: c.teamId, team: c.team });
-          team = { ...c.team, slackWebhookUrl: c.team.slackWebhookUrl === REDACTED_WEBHOOK ? "" : c.team.slackWebhookUrl };
+          team = freshSecrets(c.team);
+          if (team.slackBotToken) checkBotPermission(actor, team);
         } else {
           const cur = currentFor(d.teams, c.teamId, c.baseRev, STALE_EDIT);
+          if (c.kind === "update" && touchesBotToken(c.patch)) checkBotPermission(actor, cur);
           team = c.kind === "update" ? applyTeamPatch(cur, c.patch) : cur;
         }
         created = {
@@ -316,10 +365,39 @@ export function docBackend(storage: DocStorage): Backend {
     },
     async apply(actor: Actor, c: Change) {
       if (!isApprover(actor.login)) throw new Error("Only approvers (JETWALL_ADMINS) can save directly. Propose the change instead.");
-      await storage.update((d) => applyChange(d, c, actor.login));
+      // A new Slack app token is checked with Slack before anything is written.
+      const token = newBotToken(c);
+      const workspace = token ? await verifyBotToken(token) : null;
+      await storage.update((d) => applyChange(d, c, actor.login, undefined, workspace));
+    },
+    async setSlackWorkspace(actor: Actor, teamId: string, workspace: SlackWorkspace) {
+      // Derived from the stored token (auth.test): no rev bump, so open edits don't conflict.
+      await storage.update((d) => {
+        const t = d.teams.find((x) => x.id === teamId);
+        if (!t) throw new TeamConflictError(`Team "${teamId}" no longer exists`, null);
+        checkBotPermission(actor, t);
+        if (!t.slackBotToken || (t.slackWorkspace && JSON.stringify(t.slackWorkspace) === JSON.stringify(workspace))) return d;
+        const at = new Date().toISOString();
+        return {
+          ...d,
+          teams: d.teams.map((x) => (x.id === teamId ? { ...x, slackWorkspace: workspace } : x)),
+          audit: [...d.audit, { at, by: actor.login, teamId, team: t.name, action: "update" as const, fields: ["Slack workspace verified"] }].slice(-AUDIT_MAX),
+        };
+      });
+    },
+    async teamSlackBot(teamId: string) {
+      const t = (await storage.read()).teams.find((x) => x.id === teamId);
+      return t ? { team: t, token: t.slackBotToken || null } : null;
     },
     async decide(actor: Actor, id: string, decision: "approve" | "reject") {
       if (!isApprover(actor.login)) throw new Error("Only approvers (JETWALL_ADMINS) can approve or reject proposals.");
+      // A proposal that sets a Slack app token: check it with Slack before the write.
+      let workspace: SlackWorkspace | null = null;
+      if (decision === "approve") {
+        const p = (await storage.read()).proposals.find((x) => x.id === id);
+        const token = p ? newBotToken(p.kind === "create" ? { kind: "create", team: p.team } : { kind: p.kind, patch: p.patch }) : null;
+        if (token) workspace = await verifyBotToken(token);
+      }
       await storage.update((d) => {
         const p = d.proposals.find((x) => x.id === id);
         if (!p) throw new Error("Proposal not found (already decided?)");
@@ -337,7 +415,7 @@ export function docBackend(storage: DocStorage): Backend {
                 ? ({ kind: "delete", teamId: p.teamId, baseRev: p.baseRev, note: p.note } as const)
                 : ({ kind: "update", teamId: p.teamId, baseRev: p.baseRev, patch: p.patch ?? {}, note: p.note } as const);
         try {
-          return applyChange(rest, change, actor.login, p.proposedBy);
+          return applyChange(rest, change, actor.login, p.proposedBy, workspace);
         } catch (err) {
           if (err instanceof TeamConflictError && err.current && err.message === STALE_EDIT) throw new TeamConflictError(stale, err.current);
           throw err;

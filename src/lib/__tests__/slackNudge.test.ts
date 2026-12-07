@@ -8,6 +8,22 @@ let shared: Record<string, { slackId: string; handle?: string }> | null = null;
 vi.mock("@/lib/server/registry", () => ({ registryTeams: async () => registry, registryIdentities: async () => shared, registryRepos: async () => null, registryPrimaryTeams: async () => primary }));
 let primary: Record<string, string> | null = null;
 
+// Slack's Web API, faked: auth.test says which workspace, chat.postMessage is recorded.
+const slack = vi.hoisted(() => ({ calls: [] as { token: string; method: string; args: Record<string, unknown> }[] }));
+vi.mock("@slack/web-api", () => ({
+  WebClient: class {
+    constructor(private token: string) {}
+    auth = { test: async () => ({ ok: true, team_id: "TSERVER01", team: "Server WS", user_id: "UBOTSERVER", user: "jetwall" }) };
+    chat = {
+      postMessage: async (args: Record<string, unknown>) => {
+        slack.calls.push({ token: this.token, method: "chat.postMessage", args });
+        return { ok: true };
+      },
+    };
+    users = { lookupByEmail: async () => ({ ok: false }) };
+  },
+}));
+
 const { POST } = await import("../../app/api/slack/nudge/route");
 
 const A_HOOK = "https://hooks.slack.com/services/TAAA/BAAA/secret-team-a";
@@ -106,14 +122,19 @@ describe("manual nudges route to the author's team", () => {
     }
   });
 
-  it("a team with a channel but no webhook: the bot DMs, with that channel as the fallback", async () => {
+  it("a team with a channel but no webhook: the shared bot posts once in that channel, tagging everyone", async () => {
     registry = [team("Team A", ["alice"], { slackChannel: "#team-a" })];
-    process.env.SLACK_BOT_TOKEN = "xoxb-test";
+    process.env.SLACK_BOT_TOKEN = "xoxb-test-server-token";
+    slack.calls = [];
     try {
       const { json } = await send(nudge("alice"), { slack: { mode: "server" }, dryRun: true });
       expect(json.route).toEqual({ kind: "team-channel", team: "Team A", channel: "#team-a", rule: "author-team" });
-      // rev-two has a Slack ID: DM. rev-one doesn't: the team channel.
-      expect(json.deliveries.map((d: { via: string }) => d.via)).toEqual(["channel", "dm"]);
+      // One channel post for both: rev-two tagged (Slack ID), rev-one named. No DMs.
+      expect(json.deliveries.map((d: { via: string; mentioned: boolean }) => [d.via, d.mentioned])).toEqual([
+        ["channel", false],
+        ["channel", true],
+      ]);
+      expect(slack.calls).toEqual([]); // dry run
     } finally {
       delete process.env.SLACK_BOT_TOKEN;
     }

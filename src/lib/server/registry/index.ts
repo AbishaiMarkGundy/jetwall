@@ -1,6 +1,6 @@
 import "server-only";
-import { parseTeam, type Team } from "@/lib/config";
-import { REDACTED_WEBHOOK, type AuditEntry, type RegistryBackend, type TeamProposal, type TeamRegistryPayload } from "@/lib/teamRegistry";
+import { parseTeam, type SlackWorkspace, type Team } from "@/lib/config";
+import { REDACTED_BOT_TOKEN, REDACTED_WEBHOOK, type AuditEntry, type RegistryBackend, type TeamProposal, type TeamRegistryPayload } from "@/lib/teamRegistry";
 import { fileStorage } from "./file";
 import { canUseInCluster, inClusterNamespace, inClusterRequest, kubernetesStorage } from "./kubernetes";
 import { docBackend, type Change } from "./store";
@@ -43,6 +43,10 @@ export interface Backend {
   readIdentities(): Promise<{ identities: SlackIdentities; teams: Team[] }>;
   /** Atomic read-modify-write of the identities only. `fn` may run more than once and may throw. */
   updateIdentities(fn: (s: SlackIdentities, teams: Team[]) => SlackIdentities): Promise<SlackIdentities>;
+  /** Record the verified workspace of a team's Slack app (team members and approvers). No rev bump. */
+  setSlackWorkspace(actor: Actor, teamId: string, workspace: SlackWorkspace): Promise<void>;
+  /** Server-side only: a team and its stored Slack app token. Never send `token` anywhere but Slack. */
+  teamSlackBot(teamId: string): Promise<{ team: Team; token: string | null } | null>;
 }
 
 let cached: { key: string; backend: Backend | null } | null = null;
@@ -81,12 +85,13 @@ export function isApprover(login: string | null): boolean {
 
 /** Team webhooks are secrets: never sent to browsers or committed to a repo. */
 export function redactTeam(t: Team): Team {
-  return { ...t, slackWebhookUrl: t.slackWebhookUrl ? REDACTED_WEBHOOK : "" };
+  return { ...t, slackWebhookUrl: t.slackWebhookUrl ? REDACTED_WEBHOOK : "", slackBotToken: t.slackBotToken ? REDACTED_BOT_TOKEN : "" };
 }
 
 /** A proposal as browsers see it: the team and any new webhook in the patch redacted. */
 export function redactProposal(p: TeamProposal): TeamProposal {
-  const patch = p.patch?.slackWebhookUrl ? { ...p.patch, slackWebhookUrl: REDACTED_WEBHOOK } : p.patch;
+  let patch = p.patch?.slackWebhookUrl ? { ...p.patch, slackWebhookUrl: REDACTED_WEBHOOK } : p.patch;
+  if (patch?.slackBotToken) patch = { ...patch, slackBotToken: REDACTED_BOT_TOKEN };
   return { ...p, team: redactTeam(p.team), ...(patch ? { patch } : {}) };
 }
 

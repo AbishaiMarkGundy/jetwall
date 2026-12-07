@@ -1,4 +1,4 @@
-import { parseTeam, type Team, type WorkflowMentions } from "./config";
+import { BOT_TOKEN_RE, parseTeam, type Team, type WorkflowMentions } from "./config";
 
 export const WORKFLOW_MENTION_LABEL: Record<WorkflowMentions, string> = {
   slots: "user1…user5 variables",
@@ -8,12 +8,15 @@ export const WORKFLOW_MENTION_LABEL: Record<WorkflowMentions, string> = {
 
 /** What browsers see instead of a stored team webhook URL. */
 export const REDACTED_WEBHOOK = "(set on server)";
+/** What browsers see instead of a stored team Slack bot token. */
+export const REDACTED_BOT_TOKEN = "(bot token stored on server)";
 
 /** Parse a team sent by a browser, keeping the redacted-webhook placeholder
  * (so saving a team doesn't erase a webhook the browser never saw). */
 export function parseIncomingTeam(raw: unknown): Team | null {
   const team = parseTeam(raw);
   if (team && (raw as { slackWebhookUrl?: unknown } | null)?.slackWebhookUrl === REDACTED_WEBHOOK) team.slackWebhookUrl = REDACTED_WEBHOOK;
+  if (team && (raw as { slackBotToken?: unknown } | null)?.slackBotToken === REDACTED_BOT_TOKEN) team.slackBotToken = REDACTED_BOT_TOKEN;
   return team;
 }
 
@@ -100,7 +103,14 @@ export type TeamPatch = Partial<Pick<Team, PatchField>> & {
   slackWebhookUrl?: string;
   /** Explicitly remove the stored webhook (approvers only). */
   removeWebhook?: true;
+  /** A new Slack bot token ("xoxb-…"). Blank or missing never clears the stored one. */
+  slackBotToken?: string;
+  /** Explicitly remove the team's Slack app token. */
+  removeSlackBot?: true;
 };
+
+/** True when a patch (or create) touches the team's Slack app token. */
+export const touchesBotToken = (p: TeamPatch | undefined) => !!(p && (p.slackBotToken || p.removeSlackBot));
 
 const WEBHOOK_URL_RE = /^https:\/\/hooks\.slack\.com\/(services|workflows|triggers)\/[A-Za-z0-9/_-]+$/;
 
@@ -125,12 +135,15 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * The patch that turns `base` into `draft`: only fields that differ. A webhook is
  * included only when a new URL was typed (never blank, never the redacted placeholder).
  */
-export function diffTeam(base: Team, draft: Team, opts: { removeWebhook?: boolean } = {}): TeamPatch {
+export function diffTeam(base: Team, draft: Team, opts: { removeWebhook?: boolean; removeSlackBot?: boolean } = {}): TeamPatch {
   const patch: TeamPatch = {};
   for (const f of PATCH_FIELDS) if (!same(base[f], draft[f])) (patch as Record<string, unknown>)[f] = draft[f];
   const hook = draft.slackWebhookUrl.trim();
   if (opts.removeWebhook) patch.removeWebhook = true;
   else if (hook && hook !== REDACTED_WEBHOOK && hook !== base.slackWebhookUrl) patch.slackWebhookUrl = hook;
+  const token = (draft.slackBotToken ?? "").trim();
+  if (opts.removeSlackBot) patch.removeSlackBot = true;
+  else if (token && token !== REDACTED_BOT_TOKEN && token !== base.slackBotToken) patch.slackBotToken = token;
   return patch;
 }
 
@@ -163,6 +176,12 @@ export function parseTeamPatch(raw: unknown): { patch: TeamPatch } | { error: st
     if (!WEBHOOK_URL_RE.test(hook)) return { error: "Webhook URL must be an https://hooks.slack.com/ URL" };
     patch.slackWebhookUrl = hook;
   }
+  if (o.removeSlackBot === true) patch.removeSlackBot = true;
+  else if (typeof o.slackBotToken === "string" && o.slackBotToken.trim() && o.slackBotToken.trim() !== REDACTED_BOT_TOKEN) {
+    const token = o.slackBotToken.trim();
+    if (!BOT_TOKEN_RE.test(token)) return { error: "Slack bot token must start with xoxb- (from the app's OAuth & Permissions page)" };
+    patch.slackBotToken = token;
+  }
   return { patch };
 }
 
@@ -172,6 +191,13 @@ export function applyTeamPatch(team: Team, patch: TeamPatch): Team {
   for (const f of PATCH_FIELDS) if (patch[f] !== undefined) (next as unknown as Record<string, unknown>)[f] = structuredClone(patch[f]);
   if (patch.removeWebhook) next.slackWebhookUrl = "";
   else if (patch.slackWebhookUrl && patch.slackWebhookUrl !== REDACTED_WEBHOOK) next.slackWebhookUrl = patch.slackWebhookUrl;
+  if (patch.removeSlackBot) {
+    next.slackBotToken = "";
+    next.slackWorkspace = null;
+  } else if (patch.slackBotToken && patch.slackBotToken !== REDACTED_BOT_TOKEN && patch.slackBotToken !== team.slackBotToken) {
+    next.slackBotToken = patch.slackBotToken;
+    next.slackWorkspace = null;
+  }
   return next;
 }
 
@@ -180,6 +206,8 @@ export function patchFields(patch: TeamPatch): string[] {
   const out: string[] = PATCH_FIELDS.filter((f) => patch[f] !== undefined);
   if (patch.removeWebhook) out.push("slackWebhookUrl (removed)");
   else if (patch.slackWebhookUrl) out.push("slackWebhookUrl (set)");
+  if (patch.removeSlackBot) out.push("Slack bot (removed)");
+  else if (patch.slackBotToken) out.push("Slack bot (set)");
   return out;
 }
 

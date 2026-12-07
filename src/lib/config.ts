@@ -123,6 +123,15 @@ export interface TeamNotify {
   mirrorBlockersToChannel: boolean;
   /** Post to the team channel when someone prioritizes one of the team's PRs on the Merge Queue page. */
   prioritized: boolean;
+  /** Slack app posts: also DM each tagged person after the channel post. */
+  dmRecipients: boolean;
+}
+
+/** The Slack workspace a team's own Slack app (bot token) belongs to, from auth.test. Not secret. */
+export interface SlackWorkspace {
+  id: string;
+  name: string;
+  botUserId: string;
 }
 
 export interface SprintSettings {
@@ -155,6 +164,10 @@ export interface Team {
   slackChannel: string;
   /** Per-team incoming webhook (alternative to slackChannel + bot). */
   slackWebhookUrl: string;
+  /** The team's own Slack app ("xoxb-…"). A secret, like the webhook: never sent to browsers. */
+  slackBotToken: string;
+  /** Set when the bot token is verified (auth.test). */
+  slackWorkspace: SlackWorkspace | null;
   sprint: SprintSettings;
   wipLimits: Partial<Record<BoardColumnId, number>>;
   notify: TeamNotify;
@@ -173,6 +186,7 @@ export const DEFAULT_NOTIFY: TeamNotify = {
   queueBlocker: true,
   mirrorBlockersToChannel: true,
   prioritized: false,
+  dmRecipients: false,
 };
 
 export const DEFAULT_SPRINT: SprintSettings = { lengthDays: 14, anchor: "2026-01-05", namePrefix: "Sprint" };
@@ -185,6 +199,8 @@ export function newTeam(name: string, members: string[] = []): Team {
     githubTeam: "",
     slackChannel: "",
     slackWebhookUrl: "",
+    slackBotToken: "",
+    slackWorkspace: null,
     sprint: { ...DEFAULT_SPRINT },
     wipLimits: { needs_review: 6, in_review: 6 },
     notify: { ...DEFAULT_NOTIFY },
@@ -239,6 +255,17 @@ const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 export const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const WEBHOOK_RE = /^https:\/\/hooks\.slack\.com\//;
+/** A Slack bot token. Length-capped; the server never echoes it back. */
+export const BOT_TOKEN_RE = /^xoxb-[A-Za-z0-9-]{10,250}$/;
+const SLACK_ID_RE = /^[A-Z0-9]{6,20}$/;
+
+function parseSlackWorkspace(v: unknown): SlackWorkspace | null {
+  const o = obj(v);
+  const id = str(o.id, 20);
+  if (!SLACK_ID_RE.test(id)) return null;
+  const botUserId = str(o.botUserId, 20);
+  return { id, name: str(o.name, 120) || id, botUserId: SLACK_ID_RE.test(botUserId) ? botUserId : "" };
+}
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
@@ -302,6 +329,8 @@ export function parseTeam(v: unknown, i = 0): Team | null {
     githubTeam: /^[\w.-]+\/[\w.-]+$/.test(githubTeam) ? githubTeam : "",
     slackChannel: str(o.slackChannel, 80),
     slackWebhookUrl: WEBHOOK_RE.test(webhook) ? webhook : "",
+    slackBotToken: BOT_TOKEN_RE.test(str(o.slackBotToken, 300)) ? str(o.slackBotToken, 300) : "",
+    slackWorkspace: parseSlackWorkspace(o.slackWorkspace),
     sprint: {
       lengthDays: Math.round(num(sprint.lengthDays, DEFAULT_SPRINT.lengthDays, 60)),
       anchor: DATE_RE.test(str(sprint.anchor)) ? str(sprint.anchor) : DEFAULT_SPRINT.anchor,
@@ -316,6 +345,7 @@ export function parseTeam(v: unknown, i = 0): Team | null {
       queueBlocker: bool(notify.queueBlocker, DEFAULT_NOTIFY.queueBlocker),
       mirrorBlockersToChannel: bool(notify.mirrorBlockersToChannel, DEFAULT_NOTIFY.mirrorBlockersToChannel),
       prioritized: bool(notify.prioritized, DEFAULT_NOTIFY.prioritized),
+      dmRecipients: bool(notify.dmRecipients, DEFAULT_NOTIFY.dmRecipients),
     },
     workflowMentions: parseWorkflowMentions(o.workflowMentions),
     repos: teamRepos(o.repos),
@@ -392,7 +422,7 @@ export function redactConfig(c: WorkspaceConfig): WorkspaceConfig {
   return {
     ...c,
     slack: { ...c.slack, botToken: "", webhookUrl: "" },
-    teams: c.teams.map((t) => ({ ...t, slackWebhookUrl: "" })),
+    teams: c.teams.map((t) => ({ ...t, slackWebhookUrl: "", slackBotToken: "" })),
   };
 }
 

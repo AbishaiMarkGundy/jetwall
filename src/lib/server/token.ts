@@ -1,4 +1,5 @@
 import "server-only";
+import { redactTokens } from "@/lib/slack/workspace";
 import { allowAnonymous, authConfigured, readSession } from "./session";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
@@ -38,6 +39,8 @@ export function unauthorized() {
 }
 
 export function errorResponse(err: unknown, status = 502) {
-  const message = err instanceof Error ? err.message : String(err);
-  return Response.json({ error: message }, { status });
+  // Never echo a Slack token back, whatever threw.
+  const message = redactTokens(err instanceof Error ? err.message : String(err));
+  const forbidden = (err as { status?: unknown } | null)?.status === 403;
+  return Response.json({ error: message }, { status: forbidden ? 403 : status });
 }

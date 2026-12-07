@@ -17,6 +17,8 @@ interface Step {
   cta: string;
   href: string;
   done: boolean;
+  /** Not needed to finish setup (Slack is optional): never shown as the next step. */
+  optional?: boolean;
 }
 
 /** Graphite-style "Next step" onboarding banner, tuned for getting a team set up. */
@@ -40,20 +42,22 @@ export function SetupBanner() {
     },
     {
       id: "team", title: "Create your team", time: "3 minutes", cta: "Create a team",
-      body: "Teams get their own inbox, sprint board, WIP limits and Slack channel. Import members from a GitHub team.",
+      body: "Teams get their own inbox, sprint board and WIP limits (Slack is optional). Import members from a GitHub team.",
       href: "/settings#teams", done: config.teams.length > 0,
     },
     {
       id: "slack-map", title: "Map teammates to Slack", time: "3 minutes", cta: "Map people",
       body: "Link GitHub logins to Slack users so nudges reach the right person.",
-      href: "/settings#slack-map", done: Object.keys(config.slackMembers).length > 0,
+      href: "/settings#slack-map", done: Object.keys(config.slackMembers).length > 0, optional: true,
     },
     {
       id: "slack", title: "Turn on Slack notifications", time: "5 minutes", cta: "Connect Slack",
-      body: "Add a bot token or webhook for nudges and the daily team digest.", href: "/settings#slack",
-      done: m.slackServer.bot || m.slackServer.webhook || !!config.slack.botToken || !!config.slack.webhookUrl || config.teams.some((t) => !!t.slackWebhookUrl),
+      body: "Optional: connect your team's own Slack app, a bot token or a webhook for nudges and the daily team digest.", href: "/settings#slack",
+      done: m.slackServer.bot || m.slackServer.webhook || !!config.slack.botToken || !!config.slack.webhookUrl || config.teams.some((t) => !!t.slackWebhookUrl || !!t.slackBotToken),
+      optional: true,
     },
-  ];
+  ].filter((s) => !s.optional);
+  // Setup is done once GitHub, repos and a team are: Slack is optional.
   const next = steps.find((s) => !s.done);
   if (!next) return null;
   const doneCount = steps.filter((s) => s.done).length;
