@@ -135,9 +135,9 @@ Every page also works on a phone-sized screen.
 
 All configuration lives in your browser (`localStorage`) or in the server environment. There is no database. **Settings** covers:
 
-- **Repositories, repo groups, and teams.** Teams have members (importable from a GitHub team), the repos they own, a sprint cadence, WIP limits, a Slack channel or webhook, and notification toggles.
+- **Repositories, repo groups, and teams.** Teams have members (importable from a GitHub team), the repos they own, a sprint cadence, WIP limits, an optional Slack channel, webhook or their own Slack app, and notification toggles.
 - **Repo ownership.** Each repo can belong to one team (Settings → Teams → *team* → Repos, or the owner column in Settings → Repositories). A team's views (Inbox, Board, Insights, Merge Queue) show PRs in its repos, plus PRs by or waiting on its members.
-- **Slack identities:** each person's Slack member ID, shared by everyone on the instance (Settings → Teams, or **My Slack ID** in the sidebar). The old browser-only map is read-only and can be imported.
+- **Slack identities:** each person's Slack member ID per Slack workspace, shared by everyone on the instance (Settings → Teams, or **My Slack ID** in the sidebar). The old browser-only map is read-only and can be imported.
 - **SLA timers and Slack delivery mode.**
 - **Export and import** as JSON. Secrets are never exported.
 
@@ -166,10 +166,12 @@ Each organization runs **its own** jetwall, and its teams (members, sprint caden
 
 ![Settings → Teams, with where teams are stored](docs/screenshots/teams.png)
 
+![Settings → Teams → Platform → Slack app: manifest, setup steps, token, Verify and Send test message](docs/screenshots/team-slack-app.png)
+
 **Why a Secret written through the API (not a ConfigMap or a PVC):**
 - A ConfigMap you deploy is **read-only** to the pod, and `kubectl apply` would reset it; teams are edited *in the app*.
 - A PVC is usually ReadWriteOnce, which pins you to **one replica** (ReadWriteMany depends on your storage class), and needs backups of its own.
-- A dedicated Secret lives in **etcd** (so it's in your cluster backups), works with **any number of replicas** (every write is a compare-and-swap on `resourceVersion`, retried on conflict), and can hold the Slack webhook URLs teams may carry. It ships **without data**, so re-running `kubectl apply -k` never wipes it. RBAC (`base/rbac.yaml`) lets the pods `get`/`update` that one Secret and nothing else.
+- A dedicated Secret lives in **etcd** (so it's in your cluster backups), works with **any number of replicas** (every write is a compare-and-swap on `resourceVersion`, retried on conflict), and can hold the Slack webhook URLs and Slack app tokens teams may carry. It ships **without data**, so re-running `kubectl apply -k` never wipes it. RBAC (`base/rbac.yaml`) lets the pods `get`/`update` that one Secret and nothing else.
 
 Back up or move teams: `kubectl -n jetwall get secret jetwall-teams -o yaml > teams-backup.yaml`. `kubectl delete -k <overlay>` removes the Secret too.
 
@@ -236,20 +238,20 @@ Then, for that team, the first destination that works (nudges, digests, queue-bl
 3. The team's **webhook** (`team-webhook`).
 4. The **default** destination, or *no Slack destination*.
 
-That team's notification toggles decide whether the post is sent. The nudge API reports the choice as `route.rule`: `repo-owner`, `primary-team`, `author-team` or `default`. Scheduled nudges use the same routing; a queue-blocker mirror is skipped when the nudge already went to that team's webhook.
+That team's notification toggles decide whether the post is sent. The nudge API reports the choice as `route.rule`: `repo-owner`, `primary-team`, `author-team` or `default`. Scheduled nudges use the same routing; a queue-blocker mirror is skipped when the nudge already went to that team's channel or webhook.
 
 #### Slack identities and mentions
 jetwall needs each person's Slack **member ID** to tag them. It is stored in the shared team store, keyed by GitHub login **and Slack workspace** (member IDs only mean something in their own workspace): a team with its own Slack app edits IDs for its workspace, and **My Slack ID** shows one row per workspace among your teams. IDs saved before workspaces are moved under the server bot's workspace (from `auth.test`) on the next write, or kept as `default` when there's no server bot. To tag someone, jetwall uses their saved ID for that workspace, else looks them up by email with the routed bot (`users.lookupByEmail`, caching only the member ID), else writes a plain `@handle`.
 
 - **Finding a member ID:** in Slack, click the person's name → **View full profile** → **⋮** → **Copy member ID**. It starts with `U` or `W` (for example `U012ABCDEF`). IDs starting with `T`, `E` or `C` are workspace or channel IDs and are refused.
 - **Who can set it:** anyone can set their own (**My Slack ID** in the sidebar). Members of a team can set IDs for their teammates in **Settings → Teams → *team* → Slack identities**. Approvers can set anyone's, and only approvers can remove someone else's. Saves use a revision like team edits (a stale save is refused), and History records who changed whose ID, never the ID itself.
-- **Lookup order:** shared identities, then `slackMembers` in the server's `JETWALL_CONFIG`, then the browser's own legacy map.
+- **Lookup order:** the shared identity for the post's workspace, then `slackMembers` in the server's `JETWALL_CONFIG`, then the browser's own legacy map (their member IDs count only in the server bot's workspace; their emails anywhere), then an email lookup by the routed bot.
 - **Workflow Builder webhooks (one-time change):** Slack workflows show the `text` variable literally, so `<@U…>` never becomes a mention; people are tagged through variables of type *Slack user ID*. Open the team's workflow and **add five variables, `user1` … `user5`, each with data type *Slack user ID***, then set the message to `{user1} {user2} {user3} {user4} {user5} {text}`. jetwall sends **one post per nudge** tagging everyone: `{"text": …, "user1": "U…", "user2": "U…"}`, recipients in order, slots it doesn't need left out. A 6th recipient on goes into the text as `also: @handle, @handle`. People without a Slack ID appear as plain `@handle`/`@login` at the start of the text, the nudge dialog warns *<login> has no Slack ID*, and the delivery result lists who was tagged (`mentioned`) and who wasn't (`unmapped`). Digests have no single recipient and send only `text`.
 - **Workflow mentions** (per team, in Settings → Teams, with the expected message format shown next to it):
   - *Tag up to 5 people* (`slots`, the default): the `user1`…`user5` contract above.
   - *Tag 1 person* (`user-variable`): the older single-variable contract (`user`, message `{user} {text}`). Still one post: `user` is the first recipient with a Slack ID; everyone else is named in the text. Teams set up that way keep working; switch to slots to tag everyone.
   - *Text only* (`text-only`): one post with `@login` names and no user variables (message `{text}`).
-- With a bot token, delivery is unchanged: `<@ID>` mentions and DMs, using the same identities.
+- With a bot token (the team's own Slack app or the shared one), a nudge is one channel post with `<@ID>` mentions for everyone, plus DMs only when the team turns on *Also DM each tagged person* (see [A team's own Slack app](#a-teams-own-slack-app)).
 
 See [`.env.example`](.env.example) for every variable.
 

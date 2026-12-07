@@ -169,7 +169,7 @@ export function SettingsView() {
         <TeamsSettings />
       </Card>
 
-      <Card id="slack-map" title="Slack identity mapping" hint={sharedIds ? "Slack IDs are shared per person in Settings → Teams. This browser's old map is a fallback." : "Map GitHub logins to a Slack member ID (U012ABC…) or a Slack email (resolved with users.lookupByEmail when a bot token is set)."}>
+      <Card id="slack-map" title="Slack identity mapping" hint={sharedIds ? "Slack IDs are shared per person and Slack workspace in Settings → Teams. This browser's old map is a fallback." : "Map GitHub logins to a Slack member ID (U012ABC…) or a Slack email (resolved with users.lookupByEmail when a bot token is set)."}>
         {sharedIds ? (
           <LocalMapImport />
         ) : (
@@ -204,7 +204,7 @@ export function SettingsView() {
         )}
 </Card>
 
-      <Card id="slack" title="Slack delivery" hint="Where nudges are sent from.">
+      <Card id="slack" title="Slack delivery" hint="Where nudges are sent from. Optional: without Slack, jetwall works the same and doesn't post.">
         <div className="mb-3 flex rounded-md border border-line bg-canvas/60 p-0.5 text-xs w-fit">
           {(["server", "bot", "webhook"] as const).map((m) => (
             <button key={m} onClick={() => update((c) => ({ slack: { ...c.slack, mode: m } }))}
@@ -215,7 +215,7 @@ export function SettingsView() {
         </div>
         {config.slack.mode === "server" && (
           <p className="text-[11px] text-sub/70">
-            Uses <code className="text-wall">SLACK_BOT_TOKEN</code> (DMs) or <code className="text-wall">SLACK_WEBHOOK_URL</code> from the server.{" "}
+            Uses <code className="text-wall">SLACK_BOT_TOKEN</code> (one post per nudge in the team&apos;s channel) or <code className="text-wall">SLACK_WEBHOOK_URL</code> from the server. Teams can also connect their own Slack app in Settings → Teams.{" "}
             Detected: bot {me.data?.slackServer.bot ? <Pill tone="emerald">yes</Pill> : <Pill>no</Pill>} webhook {me.data?.slackServer.webhook ? <Pill tone="emerald">yes</Pill> : <Pill>no</Pill>}
           </p>
         )}

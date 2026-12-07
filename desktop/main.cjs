@@ -35,7 +35,7 @@ const ENV_TEMPLATE = `# jetwall desktop settings. Restart jetwall after editing 
 # GitHub: leave empty to use your GitHub CLI login (\`gh auth login\`).
 # GITHUB_TOKEN=
 
-# Slack nudges and digests
+# Slack nudges and digests (optional; teams can also connect their own Slack app in Settings → Teams)
 # SLACK_BOT_TOKEN=
 # SLACK_WEBHOOK_URL=
 `;
