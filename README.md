@@ -136,6 +136,36 @@ Every page also works on a phone-sized screen.
 
 ![Command palette](docs/screenshots/palette.png)
 
+## AI agents (MCP)
+
+Jetwall is an [MCP](https://modelcontextprotocol.io) server at `/api/mcp` (Streamable HTTP, stateless), so an AI agent can work with the same PRs, nudges and priorities as the app.
+
+```bash
+# Claude Code
+claude mcp add --transport http jetwall https://<host>/api/mcp --header "Authorization: Bearer $(gh auth token)"
+```
+
+```json
+// Cursor (~/.cursor/mcp.json) or VS Code (.vscode/mcp.json, under "servers")
+{ "mcpServers": { "jetwall": { "url": "https://<host>/api/mcp", "headers": { "Authorization": "Bearer <gh auth token>" } } } }
+```
+
+| Tool | What it does |
+| --- | --- |
+| `whoami` | The GitHub user the agent acts as, approver or not, and their Jetwall teams |
+| `list_teams` | Teams: members, GitHub team, owned repos, Slack destination kind, notification settings |
+| `list_pull_requests` | Open PRs, filtered by `team`, `repo` and `section` (`review_requested`, `authored`, `stale`, `changes_requested`, `ready_to_merge`, `in_queue`) |
+| `get_pull_request` | One PR: reviews, CI, requested reviewers, unresolved threads, queue state, suggested nudge |
+| `get_merge_queue` | The shared priority list (who moved what up, and why) and GitHub's merge queues |
+| `team_digest` | A team's daily digest as plain text (nothing posted) |
+| `preview_nudge` | The Slack message a nudge would post, who it tags (teams expanded into people) and where it goes. Sends nothing |
+| `send_nudge` | Sends that nudge. Needs `confirm: true`; one per PR and kind per `nudgeCooldownHours` |
+| `prioritize_pr` | Moves an open PR to the top of the shared priority list, or `above` another, with a reason everyone sees |
+
+- **Identity:** the bearer GitHub token (`repo`, `read:org`) is checked with GitHub (cached 10 minutes by hash; the token isn't stored) and is what PRs are read with, so an agent sees only what that user can. A signed-in browser session works too, and a local instance with no sign-in configured acts as the local user.
+- **Safety:** read-only tools are annotated as such; the two writes are not. Nudges go through the same routing, team expansion and team preferences as the app, using the server's Slack setup. Tool output never includes Slack tokens, webhook URLs or GitHub tokens. Cross-site browser requests are refused, and calls are limited to 60 a minute per user.
+- **Off switch:** `JETWALL_MCP=false`. Demo-only deployments don't serve it.
+
 ## Configuration
 
 All configuration lives in your browser (`localStorage`) or in the server environment. There is no database. **Settings** covers:
@@ -306,6 +336,7 @@ src/
   app/api/github/*            pulls · queues · history · actions · team-members
   app/api/slack/{nudge,digest}  manual sends (or dry-run previews)
   app/api/cron/{nudges,digest}  stateless scheduled jobs
+  app/api/mcp                 MCP server for AI agents (lib/mcp: protocol + tools)
   app/api/{config,me,healthz}   team defaults · session info · probe
   lib/sections.ts             Graphite-style section filters + person/team perspectives
   lib/board.ts                sprint board model, flags, swimlanes, drag → GitHub mutation

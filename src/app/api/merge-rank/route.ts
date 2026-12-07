@@ -1,10 +1,11 @@
 import { connection } from "next/server";
 import { resolveActor } from "@/lib/server/actor";
 import { isApprover, registryBackend, type Actor } from "@/lib/server/registry";
-import { lookupPulls, notifyBump } from "@/lib/server/mergeRank";
+import { lookupPulls } from "@/lib/server/mergeRank";
+import { bumpPriority } from "@/lib/server/bump";
 import { crossSiteResponse, isCrossSite } from "@/lib/server/sameOrigin";
 import { errorResponse, resolveGitHubToken, unauthorized } from "@/lib/server/token";
-import { applyRankChange, EMPTY_PRIORITIES, parseRankChange, prunePriorities, RankError, type Priorities, type RankChange } from "@/lib/mergeRank";
+import { applyRankChange, EMPTY_PRIORITIES, parseRankChange, prunePriorities, RankError, type Priorities } from "@/lib/mergeRank";
 import type { MergeRankPayload } from "@/lib/mergeRankApi";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
@@ -58,29 +59,15 @@ export async function POST(req: Request) {
       return Response.json(payload(p, actor, backend.kind));
     }
 
-    const parsed = parseRankChange(body);
-    if ("error" in parsed) return bad(parsed.error);
-    let change: RankChange = parsed;
-    if (parsed.action === "bump") {
-      const { repos } = await backend.read(actor);
-      if (!repos.some((r) => r.toLowerCase() === parsed.repo.toLowerCase())) return bad(`${parsed.repo} isn't in the shared repo list`);
+    const change = parseRankChange(body);
+    if ("error" in change) return bad(change.error);
+    if (change.action === "bump") {
       const { token } = await resolveGitHubToken(req);
       if (!token) return unauthorized();
-      // The author decides who may later move it down: take it (and the title) from GitHub.
-      const [pr] = await lookupPulls(token, [parsed.prId]);
-      if (!pr) return bad("GitHub doesn't know that PR, or this account can't see it");
-      if (pr.repo.toLowerCase() !== parsed.repo.toLowerCase() || pr.number !== parsed.number) return bad("That PR id doesn't match the repo and number");
-      if (pr.state !== "OPEN") return bad(`${pr.repo}#${pr.number} is already ${pr.state.toLowerCase()}`);
-      if (pr.queuePosition !== null) return bad(`${pr.repo}#${pr.number} is already in GitHub's merge queue (#${pr.queuePosition}). GitHub decides that order.`);
-      change = { ...parsed, repo: pr.repo, title: pr.title, author: pr.author };
+      return Response.json(payload(await bumpPriority(actor, token, change, now), actor, backend.kind));
     }
-
     const approver = isApprover(actor.login);
     const p = await backend.updatePriorities((cur) => applyRankChange(cur, change, { login: actor.login, approver }, now));
-    if (change.action === "bump") {
-      const idx = p.items.findIndex((i) => i.prId === change.prId);
-      if (idx >= 0) void notifyBump(p.items[idx], idx + 1).catch((err) => console.error("[jetwall] prioritized message failed:", err));
-    }
     return Response.json(payload(p, actor, backend.kind));
   } catch (err) {
     if (err instanceof RankError) {
