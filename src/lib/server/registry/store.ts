@@ -15,6 +15,7 @@ import {
   type TeamProposal,
 } from "@/lib/teamRegistry";
 import { EMPTY_PRIORITIES, parsePriorities, type Priorities } from "@/lib/mergeRank";
+import { parseStaleSchedule, type StaleSchedule } from "@/lib/staleSchedule";
 import { EMPTY_IDENTITIES, migrateWorkspace, parseIdentities, type SlackIdentities } from "@/lib/slackIdentity";
 import { authTest, serverBotWorkspace } from "@/lib/slack/workspace";
 import { assignRepo, claimRepos, ownerOf, repoDiff, repoKey, reposField, type RepoMove } from "@/lib/teamRepos";
@@ -32,6 +33,8 @@ export interface RegistryDoc {
   priorities: Priorities;
   /** GitHub login → Slack member ID (and handle), shared across teams. */
   slackIdentities: SlackIdentities;
+  /** When the daily stale-PR reminder goes out (Settings); null = the default. */
+  staleSchedule: StaleSchedule | null;
 }
 
 /**
@@ -46,7 +49,7 @@ export interface DocStorage {
   update(fn: (doc: RegistryDoc) => RegistryDoc): Promise<RegistryDoc>;
 }
 
-export const EMPTY_DOC: RegistryDoc = { version: 1, teams: [], proposals: [], repos: [], audit: [], priorities: EMPTY_PRIORITIES, slackIdentities: EMPTY_IDENTITIES };
+export const EMPTY_DOC: RegistryDoc = { version: 1, teams: [], proposals: [], repos: [], audit: [], priorities: EMPTY_PRIORITIES, slackIdentities: EMPTY_IDENTITIES, staleSchedule: null };
 
 const isAudit = (e: unknown): e is AuditEntry => {
   const a = e as AuditEntry | null;
@@ -81,6 +84,7 @@ export function parseDoc(raw: unknown): RegistryDoc {
     // Older docs have none.
     priorities: parsePriorities(o.priorities),
     slackIdentities: parseIdentities(o.slackIdentities),
+    staleSchedule: o.staleSchedule ? (() => { const p = parseStaleSchedule(o.staleSchedule); return p.ok ? p.schedule : null; })() : null,
   };
 }
 
@@ -266,6 +270,14 @@ export function docBackend(storage: DocStorage): Backend {
       return { teams: d.teams, proposals: d.proposals, repos: d.repos, audit: d.audit };
     },
     readPriorities: async () => (await storage.read()).priorities,
+    readStaleSchedule: async () => (await storage.read()).staleSchedule,
+    async setStaleSchedule(actor, schedule) {
+      if (!isApprover(actor.login)) throw new TeamForbiddenError("Only admins (JETWALL_ADMINS) can change when reminders go out");
+      const next: StaleSchedule = { cron: schedule.cron, timeZone: schedule.timeZone, updatedBy: actor.login, updatedAt: new Date().toISOString() };
+      // Only the schedule changes: everything else passes through.
+      const d = await storage.update((doc) => ({ ...doc, staleSchedule: next }));
+      return d.staleSchedule!;
+    },
     async updatePriorities(fn) {
       // Only `priorities` changes: teams, repos, proposals and the team audit pass through.
       const d = await storage.update((doc) => ({ ...doc, priorities: fn(doc.priorities) }));

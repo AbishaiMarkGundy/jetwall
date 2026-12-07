@@ -1,4 +1,5 @@
 import "server-only";
+import type { StaleSchedule } from "@/lib/staleSchedule";
 import { parseTeam, type SlackWorkspace, type Team } from "@/lib/config";
 import { REDACTED_BOT_TOKEN, REDACTED_WEBHOOK, type AuditEntry, type RegistryBackend, type TeamProposal, type TeamRegistryPayload } from "@/lib/teamRegistry";
 import { fileStorage } from "./file";
@@ -35,6 +36,10 @@ export interface Backend {
   /** Save immediately (approvers only). Throws TeamConflictError on a stale baseRev. */
   apply(actor: Actor, c: Change): Promise<void>;
   decide(actor: Actor, id: string, decision: "approve" | "reject"): Promise<void>;
+  /** When the daily stale-PR reminder goes out (null: never set, use the default). */
+  readStaleSchedule(): Promise<StaleSchedule | null>;
+  /** Approvers only (throws TeamForbiddenError). Returns what was saved. */
+  setStaleSchedule(actor: Actor, schedule: Pick<StaleSchedule, "cron" | "timeZone">): Promise<StaleSchedule>;
   /** The Merge Queue's prioritized PRs. */
   readPriorities(): Promise<Priorities>;
   /** Atomic read-modify-write of the priorities only. `fn` may run more than once (retries) and may throw. */

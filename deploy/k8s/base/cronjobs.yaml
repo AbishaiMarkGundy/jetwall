@@ -1,8 +1,9 @@
 # Scheduled Slack automation, in-cluster (no GitHub Actions needed). Every job
 # calls the stateless jetwall service with the shared CRON_SECRET. Keep
 # JETWALL_CRON_WINDOW_MINUTES equal to the hourly nudges schedule interval.
-# Stale PRs get one reminder a day (jetwall-stale-daily, 9:30 America/Chicago);
-# the hourly job handles every other nudge kind.
+# Stale PRs get one reminder a day (jetwall-stale-daily) at the time set in
+# Settings → Review reminders: it checks every 15 minutes and jetwall sends only
+# when that time comes up. The hourly job handles every other nudge kind.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -46,8 +47,8 @@ kind: CronJob
 metadata:
   name: jetwall-stale-daily
 spec:
-  schedule: "30 9 * * *" # 9:30 AM Central, every day (DST handled by timeZone)
-  timeZone: America/Chicago
+  schedule: "*/15 * * * *" # checks; jetwall sends at the time set in Settings
+  timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
@@ -76,7 +77,7 @@ spec:
                 - POST
                 - -H
                 - "Authorization: Bearer $(CRON_SECRET)"
-                - http://jetwall/api/cron/nudges?kinds=STALE_PR&stale=all
+                - http://jetwall/api/cron/nudges?kinds=STALE_PR&stale=all&schedule=saved&windowMinutes=15
               securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
 ---
 apiVersion: batch/v1

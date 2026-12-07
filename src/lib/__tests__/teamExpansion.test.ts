@@ -259,6 +259,40 @@ describe("scheduled nudges expand teams too", () => {
   });
 });
 
+describe("a schedule passed in", () => {
+  const run = (extra: Record<string, unknown>) =>
+    cronRoute(
+      new Request("http://localhost/api/cron/nudges", {
+        method: "POST",
+        headers: { authorization: "Bearer cron-secret", "content-type": "application/json" },
+        body: JSON.stringify({ config: { repos: ["org/app"], slackMembers: ids }, kinds: ["STALE_PR"], stale: "all", windowMinutes: 15, ...extra }),
+      }),
+    );
+
+  it("sends only when the cron fired in the window, in its time zone", async () => {
+    vi.stubEnv("CRON_SECRET", "cron-secret");
+    gh.teams["org/reviewers"] = ["tm-one"];
+    const old = new Date(Date.now() - 100 * 3_600_000).toISOString();
+    gh.pulls = [pr({ repo: "org/app", number: 7, author: { login: "alice", avatarUrl: "" }, createdAt: old, updatedAt: old, lastCommitAt: old, reviewRequests: [{ kind: "team", org: "org", slug: "reviewers" } as never] })];
+    // A minute that's never "now": skipped before GitHub is asked anything.
+    const notNow = await (await run({ cron: "0 0 30 2 *", timeZone: "America/Chicago" })).json();
+    expect(notNow).toMatchObject({ skipped: true, nudges: [] });
+    expect(posts).toHaveLength(0);
+    // Every minute: always due.
+    const due = await (await run({ cron: "* * * * *", timeZone: "America/Chicago" })).json();
+    expect(due.nudges).toHaveLength(1);
+    expect(posts).toHaveLength(1);
+  });
+
+  it("a bad schedule is a 400 with the reason", async () => {
+    vi.stubEnv("CRON_SECRET", "cron-secret");
+    const bad = await run({ cron: "30 25 * * *" });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toMatch(/Bad schedule/);
+    expect((await run({ cron: "30 9 * * *", timeZone: "Nowhere/Land" })).status).toBe(400);
+  });
+});
+
 describe("digests name people, never a team handle", () => {
   const digestTeam = () => team("Platform", ["alice", "tm-two"], { githubTeam: "org/reviewers", repos: ["org/app"] });
   const open = () => [
