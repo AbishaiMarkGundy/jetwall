@@ -42,8 +42,13 @@ export interface Nudge {
   author: string;
   /** GitHub logins to ping. */
   recipients: string[];
-  /** Requested teams ("org/slug"); mentioned in channel posts only. */
+  /**
+   * Requested GitHub teams ("org/slug"). Shown in Jetwall's UI only: Slack never
+   * gets a team handle. The server expands them into `recipients` (see mergeTeamMembers).
+   */
   teams: string[];
+  /** A plain line for the Slack post about the requested team(s), set by expansion (no handles). */
+  teamNote?: string;
   reason: string;
   idleHours?: number;
   threads?: NudgeThread[];
@@ -191,12 +196,22 @@ export interface DueOptions {
   now?: number;
   windowMinutes?: number;
   repeatEveryHours?: number;
+  /** Only these kinds (default: all). */
+  kinds?: NudgeKind[];
+  /** Never these kinds. */
+  excludeKinds?: NudgeKind[];
+  /**
+   * "window" (default): a stale nudge when the SLA is crossed inside the window (and
+   * every repeatEveryHours after). "all": every PR that's stale right now (a daily reminder).
+   */
+  staleMode?: "window" | "all";
 }
 
 export function dueNudges(pulls: PullRequest[], sla: SlaRules, opts: DueOptions = {}): Nudge[] {
   const now = opts.now ?? Date.now();
   const windowMs = (opts.windowMinutes ?? 60) * 60_000;
   const repeat = opts.repeatEveryHours ?? 24;
+  const staleAfter = sla.staleAfterHours * H;
   const out: Nudge[] = [];
 
   for (const pr of pulls) {
@@ -214,7 +229,11 @@ export function dueNudges(pulls: PullRequest[], sla: SlaRules, opts: DueOptions 
 
     // 1. Stale PR: no human activity for staleAfterHours.
     const stale = stalePrNudge(pr, now);
-    if (stale && crossedInWindow(lastActivityAt(pr), sla.staleAfterHours, now, windowMs, repeat)) out.push(stale);
+    if (stale) {
+      const idleMs = now - Date.parse(lastActivityAt(pr));
+      const due = opts.staleMode === "all" ? idleMs >= staleAfter : crossedInWindow(lastActivityAt(pr), sla.staleAfterHours, now, windowMs, repeat);
+      if (due) out.push(stale);
+    }
 
     // 2. Unaddressed comments: oldest reviewer-last-word thread crosses SLA.
     const unaddressed = unaddressedNudge(pr);
@@ -235,7 +254,7 @@ export function dueNudges(pulls: PullRequest[], sla: SlaRules, opts: DueOptions 
       if (crossedInWindow(oldest, sla.followUpAfterHours, now, windowMs, repeat)) out.push(n);
     }
   }
-  return out;
+  return out.filter((n) => (!opts.kinds || opts.kinds.includes(n.kind)) && !opts.excludeKinds?.includes(n.kind));
 }
 
 /** Stable key used for manual-nudge cooldowns in localStorage. */
@@ -262,4 +281,42 @@ export function applyTeamPreferences(nudges: Nudge[], teams: Team[], primaryTeam
     const { team } = pickTeam(n, teams, primaryTeams);
     return !team || teamWants(team, n.kind);
   });
+}
+
+// ── Requested teams → people ─────────────────────────────────────────────────
+
+/** Most people a nudge tags after expanding requested teams. */
+export const TEAM_TAG_CAP = 15;
+export const NO_TEAM_MEMBERS_NOTE = "Review requested from a GitHub team; no members could be resolved.";
+
+const isBot = (login: string) => /\[bot\]$/i.test(login);
+
+/**
+ * Who a nudge tags once its requested teams are expanded. Pure.
+ * - Individually requested reviewers first, then team members; once each (case-insensitive).
+ * - The PR author and bot accounts are never tagged.
+ * - If some team members are on the routed Jetwall team, only those are tagged.
+ * - At most TEAM_TAG_CAP people; past it, a "+N more" note with no handles.
+ * - Nobody at all: a note saying the team couldn't be resolved.
+ */
+export function mergeTeamMembers(
+  nudge: Pick<Nudge, "recipients" | "teams" | "author">,
+  members: readonly string[],
+  routedTeamMembers: readonly string[] | null | undefined,
+  cap = TEAM_TAG_CAP,
+): { recipients: string[]; teamNote?: string } {
+  const author = nudge.author.toLowerCase();
+  const keep = (l: string) => l.toLowerCase() !== author && !isBot(l);
+  const individuals = uniq(nudge.recipients.filter(keep));
+  const taken = new Set(individuals.map((l) => l.toLowerCase()));
+  let fromTeams = uniq(members.filter(keep)).filter((l) => !taken.has(l.toLowerCase()));
+  const ours = new Set((routedTeamMembers ?? []).map((l) => l.toLowerCase()));
+  const known = fromTeams.filter((l) => ours.has(l.toLowerCase()));
+  if (known.length) fromTeams = known;
+  const room = Math.max(0, cap - individuals.length);
+  const tagged = fromTeams.slice(0, room);
+  const extra = fromTeams.length - tagged.length;
+  const recipients = [...individuals, ...tagged];
+  if (!recipients.length && nudge.teams.length) return { recipients, teamNote: NO_TEAM_MEMBERS_NOTE };
+  return extra > 0 ? { recipients, teamNote: `+${extra} more on the requested team${nudge.teams.length === 1 ? "" : "s"}` } : { recipients };
 }

@@ -4,6 +4,10 @@
 //   POST /api/cron/nudges            Authorization: Bearer $CRON_SECRET
 //   POST /api/cron/nudges?dryRun=1   preview only, nothing is sent
 //
+// Optional (body or query): kinds / excludeKinds (comma-separated NudgeKinds) and
+// stale=all (every currently stale PR, not just ones crossing the SLA in the window:
+// the daily 9:30 CT reminder).
+//
 // Config precedence: request body `config` > JETWALL_CONFIG > JETWALL_REPOS.
 // Dedup works without storage: see dueNudges() in lib/nudges.ts. Teams can
 // switch individual nudge kinds off and mirror queue blockers to their channel.
@@ -17,6 +21,17 @@ import { serverBotWorkspace } from "@/lib/slack/workspace";
 import { registryPrimaryTeams } from "@/lib/server/registry";
 import { deliveryMembers } from "@/lib/server/slackMembers";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
+import { expandNudge } from "@/lib/server/teamExpansion";
+import type { NudgeKind } from "@/lib/nudges";
+
+const KIND_SET = new Set<NudgeKind>(["STALE_PR", "UNADDRESSED_COMMENTS", "REVIEWER_FOLLOW_UP", "QUEUE_BLOCKER"]);
+
+/** "STALE_PR,QUEUE_BLOCKER" or ["STALE_PR"] → valid kinds; undefined when none given. */
+function parseKinds(v: unknown): NudgeKind[] | undefined {
+  const list = Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : [];
+  const out = list.map((k) => String(k).trim().toUpperCase()).filter((k): k is NudgeKind => KIND_SET.has(k as NudgeKind));
+  return out.length ? [...new Set(out)] : undefined;
+}
 
 async function handle(req: Request) {
   if (DEMO_ONLY) return demoOnlyResponse();
@@ -42,9 +57,13 @@ async function handle(req: Request) {
   const windowMinutes = Number(url.searchParams.get("windowMinutes") ?? body?.windowMinutes ?? process.env.JETWALL_CRON_WINDOW_MINUTES ?? 60) || 60;
   const repeatEveryHours = Number(body?.repeatEveryHours ?? process.env.JETWALL_REPEAT_HOURS ?? 24) || 24;
 
+  const kinds = parseKinds(url.searchParams.get("kinds") ?? body?.kinds);
+  const excludeKinds = parseKinds(url.searchParams.get("excludeKinds") ?? body?.excludeKinds);
+  const staleMode = (url.searchParams.get("stale") ?? body?.stale) === "all" ? "all" : "window";
+
   const { pulls, errors } = await fetchScopedPullRequests(createGitHubClient(token), repos);
   const primaryTeams = await registryPrimaryTeams();
-  const due = applyTeamPreferences(dueNudges(pulls, config.sla, { windowMinutes, repeatEveryHours }), config.teams, primaryTeams);
+  const due = applyTeamPreferences(dueNudges(pulls, config.sla, { windowMinutes, repeatEveryHours, kinds, excludeKinds, staleMode }), config.teams, primaryTeams);
   const target = resolveSlackTarget(null); // cron always uses server-side Slack credentials
   const appUrl = process.env.JETWALL_APP_URL || url.origin;
   const serverWs = await serverBotWorkspace();
@@ -55,10 +74,12 @@ async function handle(req: Request) {
   };
 
   const results = await Promise.all(
-    due.map(async (n) => {
+    due.map(async (raw) => {
       // Same routing as manual nudges: the repo's team, else the author's, else the server default.
-      const route = routeNudge(n, config.teams, target, primaryTeams, serverWs);
-      if (route.kind === "skipped") return { nudge: n, deliveries: [], preview: undefined, mirror: null, route: describeRoute(route) };
+      const route = routeNudge(raw, config.teams, target, primaryTeams, serverWs);
+      // People, never team handles: requested GitHub teams become their members.
+      const { nudge: n, teamExpansion } = await expandNudge(raw, { token, routedTeamMembers: route.team?.members });
+      if (route.kind === "skipped") return { nudge: n, deliveries: [], preview: undefined, mirror: null, route: describeRoute(route), teamExpansion };
       const workspaceId = routeWorkspace(route, serverWs);
       const members = await membersIn(workspaceId);
       const r = await deliverNudge(n, members, route.target, { dryRun, appUrl, workspaceId, ...routeDeliveryOpts(route) });
@@ -76,7 +97,7 @@ async function handle(req: Request) {
               { user: team.workflowMentions === "text-only" ? null : memberIdFor(members, n.author), mode: team.workflowMentions },
             );
       }
-      return { ...r, mirror, route: describeRoute(route) };
+      return { ...r, mirror, route: describeRoute(route), teamExpansion };
     }),
   );
 
@@ -85,6 +106,9 @@ async function handle(req: Request) {
     ranAt: new Date().toISOString(),
     windowMinutes,
     repeatEveryHours,
+    ...(kinds ? { kinds } : {}),
+    ...(excludeKinds ? { excludeKinds } : {}),
+    stale: staleMode,
     scanned: pulls.length,
     repos,
     githubErrors: errors,
@@ -95,6 +119,7 @@ async function handle(req: Request) {
       teams: r.nudge.teams,
       reason: r.nudge.reason,
       route: r.route,
+      teamExpansion: r.teamExpansion,
       deliveries: r.mirror ? [...r.deliveries, r.mirror] : r.deliveries,
       ...(dryRun ? { preview: r.preview } : {}),
     })),

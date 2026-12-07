@@ -7,6 +7,32 @@ import { mentionResolver, NO_DESTINATION, plainMentionResolver, postChannelMessa
 import { serverBotWorkspace } from "@/lib/slack/workspace";
 import { DEFAULT_WORKSPACE } from "@/lib/slackIdentity";
 import { deliveryMembers } from "./slackMembers";
+import { mergeTeamMembers, type Nudge } from "@/lib/nudges";
+import type { TeamDigest } from "@/lib/digest";
+import { lookupTeams } from "./teamExpansion";
+
+/**
+ * Requested GitHub teams become their people (same rules as nudges: author and bots out,
+ * the digest team's own members preferred, capped). A team that can't be looked up stays
+ * in `teams` and renders as "a GitHub team".
+ */
+export async function expandDigestTeams(digest: TeamDigest, token: string, teamMembers: readonly string[]): Promise<TeamDigest> {
+  const all = [...new Set(digest.needsReview.flatMap((n) => n.teams.map((t) => t.toLowerCase())))];
+  if (!all.length) return digest;
+  const { members } = await lookupTeams(all, token);
+  return {
+    ...digest,
+    needsReview: digest.needsReview.map((n) => {
+      if (!n.teams.length) return n;
+      const found = n.teams.filter((t) => members.has(t.toLowerCase()));
+      const people = found.flatMap((t) => members.get(t.toLowerCase()) ?? []);
+      const asNudge = { recipients: n.requested, teams: found, author: n.pr.author.login } satisfies Pick<Nudge, "recipients" | "teams" | "author">;
+      const merged = mergeTeamMembers(asNudge, people, teamMembers);
+      const more = Number(/^\+(\d+) more/.exec(merged.teamNote ?? "")?.[1] ?? 0);
+      return { ...n, requested: merged.recipients, teams: n.teams.filter((t) => !members.has(t.toLowerCase())), ...(more ? { more } : {}) };
+    }),
+  };
+}
 
 export interface DigestRun {
   team: string;
@@ -56,12 +82,12 @@ export async function runDigests(opts: {
       // Shared identities (for that workspace), then the server's config, then the caller's (browser) map.
       const members = await deliveryMembers(config.slackMembers, workspaceId);
       const plain = plainMentionResolver(members);
-      const digest = buildTeamDigest(team, pulls.pulls, history.merged, config.sla);
+      const digest = await expandDigestTeams(buildTeamDigest(team, pulls.pulls, history.merged, config.sla), token, team.members);
       const logins = [
         ...digest.needsReview.flatMap((n) => n.requested),
         ...digest.blockers.map((b) => b.card.author),
         ...digest.readyToMerge.map((p) => p.author.login),
-      ].filter((l) => !l.startsWith("@"));
+      ];
       const mention = await mentionResolver(logins, members, channelTarget?.botToken ?? null, workspaceId);
       // Digests are for the whole team: no `user` variable, "@handle"s in the text.
       const msg = buildDigestMessage(digest, mention, appUrl, plain);

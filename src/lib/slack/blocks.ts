@@ -67,7 +67,8 @@ function plainDetail(n: Nudge): string {
  */
 export function buildNudgePlainText(n: Nudge, opts: { appUrl?: string } = {}): string {
   const lines = [`${PLAIN_EMOJI[n.kind]} ${NUDGE_LABEL[n.kind]} · ${n.repo}#${n.number}`, flat(n.title), plainDetail(n)];
-  if (n.teams.length) lines.push(`For: ${n.teams.map((t) => `@${t}`).join(" ")}`);
+  // Never a GitHub team handle: requested teams were expanded into people (or this note).
+  if (n.teamNote) lines.push(flat(n.teamNote));
   for (const t of n.threads ?? []) {
     lines.push(`- ${flat(t.path ?? "comment")}: ${flat(t.author)}: ${flat(t.excerpt)}`, `  ${t.url}`);
   }
@@ -79,7 +80,7 @@ export function buildNudgePlainText(n: Nudge, opts: { appUrl?: string } = {}): s
 
 export function buildNudgeMessage(n: Nudge, mentions: string[], opts: { appUrl?: string } = {}): SlackMessage {
   const m = mentions.join(" ");
-  const head = headline(n, m);
+  const head = headline(n, m).trim();
   const blocks: unknown[] = [
     {
       type: "context",
@@ -91,6 +92,7 @@ export function buildNudgeMessage(n: Nudge, mentions: string[], opts: { appUrl?:
       text: { type: "mrkdwn", text: `*<${n.url}|${esc(n.title)}>*\nby ${esc(n.author)} · ${esc(n.repo)}` },
     },
   ];
+  if (n.teamNote) blocks.push({ type: "context", elements: [{ type: "plain_text", text: n.teamNote }] });
 
   if (n.threads?.length) {
     blocks.push({
@@ -125,5 +127,6 @@ export function buildNudgeMessage(n: Nudge, mentions: string[], opts: { appUrl?:
   blocks.push({ type: "actions", elements: buttons });
 
   const plain = `${NUDGE_LABEL[n.kind]}: ${esc(n.repo)}#${n.number} ${esc(n.title)}`;
-  return { text: `${m ? `${m} ` : ""}${plain}`, blocks, plainText: buildNudgePlainText(n, opts) };
+  // The notification / no-blocks fallback carries the team note too ("+N more", or nobody resolved).
+  return { text: `${m ? `${m} ` : ""}${plain}${n.teamNote ? ` · ${n.teamNote}` : ""}`, blocks, plainText: buildNudgePlainText(n, opts) };
 }

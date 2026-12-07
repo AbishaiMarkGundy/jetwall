@@ -278,8 +278,9 @@ export async function deliverNudge(nudge: Nudge, members: Members, target: Slack
   );
   const plainOf = (login: string) => plainMention(members as Record<string, ResolvedMember>, login);
   const mentionFor = (r: { login: string; slackId: string | null }) => (r.slackId ? `<@${r.slackId}>` : plainOf(r.login));
-  // Everyone, uncapped, ahead of the message: tagged people and plain "@handle"s, then GitHub teams.
-  const allMentions = [...resolved.map(mentionFor), ...nudge.teams.map((t) => `@${t}`)];
+  // Everyone ahead of the message: tagged people and plain "@handle"s. Never a GitHub
+  // team handle: requested teams were expanded into recipients (see expandNudge).
+  const allMentions = resolved.map(mentionFor);
   const preview = buildNudgeMessage(nudge, allMentions, opts);
   const workflow = !bot && isValidWebhook(target.webhookUrl) && isWorkflowWebhook(target.webhookUrl);
   const post = workflow && resolved.length ? workflowPost(resolved, buildNudgePlainText(nudge, opts), workflowMode, plainOf) : null;

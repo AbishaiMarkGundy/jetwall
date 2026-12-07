@@ -48,6 +48,35 @@ describe("dueNudges", () => {
     expect(dueNudges([{ ...p, lastCommitAt: iso(20) }], DEFAULT_SLA, opts)).toHaveLength(0);
   });
 
+  it('stale: "all" reminds about every currently stale PR, whatever the window (the daily run)', () => {
+    const req = { reviewRequests: [{ kind: "user" as const, login: "alan" }] };
+    const stale = [
+      pr({ id: "a", number: 1, createdAt: iso(200), lastCommitAt: iso(100), ...req }),
+      pr({ id: "b", number: 2, createdAt: iso(60), lastCommitAt: iso(25), ...req }),
+    ];
+    const fresh = pr({ id: "c", number: 3, createdAt: iso(30), lastCommitAt: iso(3), ...req });
+    const draft = pr({ id: "d", number: 4, createdAt: iso(200), lastCommitAt: iso(100), isDraft: true, ...req });
+    const queued = pr({ id: "e", number: 5, createdAt: iso(200), lastCommitAt: iso(100), mergeQueueEntry: { position: 1, state: "QUEUED", enqueuedAt: iso(1) } as never, ...req });
+    const all = [...stale, fresh, draft, queued];
+    // The hourly window only catches PRs crossing the SLA just now.
+    expect(dueNudges(all, DEFAULT_SLA, { ...opts, kinds: ["STALE_PR"] })).toHaveLength(0);
+    const daily = dueNudges(all, DEFAULT_SLA, { ...opts, kinds: ["STALE_PR"], staleMode: "all" });
+    expect(daily.map((n) => n.number)).toEqual([1, 2]);
+    expect(daily.every((n) => n.kind === "STALE_PR")).toBe(true);
+  });
+
+  it("kinds / excludeKinds pick which nudges a run sends", () => {
+    const p = pr({
+      createdAt: iso(50),
+      lastCommitAt: iso(24.4),
+      reviewRequests: [{ kind: "user", login: "alan" }],
+      reviewThreads: [th("t1", c("lora", 24.2))],
+    });
+    expect(dueNudges([p], DEFAULT_SLA, opts).map((n) => n.kind).sort()).toEqual(["STALE_PR", "UNADDRESSED_COMMENTS"]);
+    expect(dueNudges([p], DEFAULT_SLA, { ...opts, excludeKinds: ["STALE_PR"] }).map((n) => n.kind)).toEqual(["UNADDRESSED_COMMENTS"]);
+    expect(dueNudges([p], DEFAULT_SLA, { ...opts, kinds: ["STALE_PR"] }).map((n) => n.kind)).toEqual(["STALE_PR"]);
+  });
+
   it("unaddressed comments ping the author", () => {
     const p = pr({ lastCommitAt: iso(40), createdAt: iso(50), reviewThreads: [th("t1", c("alan", 24.2))] });
     const due = dueNudges([p], DEFAULT_SLA, opts);

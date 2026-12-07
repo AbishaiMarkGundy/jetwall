@@ -18,6 +18,30 @@ import { Avatar, Button, Kbd, Pill } from "./ui/primitives";
 import { useToast } from "./ui/Toast";
 import { withBase } from "@/lib/basePath";
 import { DEMO_ONLY } from "@/lib/demoOnly";
+import { useQueries } from "@tanstack/react-query";
+
+/** How many people each requested GitHub team expands to (null while loading, in demo, or unknown). */
+function useTeamSizes(teams: readonly string[], enabled: boolean): Record<string, number | null> {
+  const results = useQueries({
+    queries: teams.map((t) => ({
+      queryKey: ["team-members", t.toLowerCase()],
+      enabled,
+      staleTime: 60 * 60_000,
+      retry: false,
+      queryFn: async (): Promise<number> => {
+        const res = await fetch(withBase("/api/github/team-members"), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ githubTeam: t }),
+        });
+        if (!res.ok) throw new Error(`team-members ${res.status}`);
+        const json = (await res.json()) as { members?: string[] };
+        return json.members?.length ?? 0;
+      },
+    })),
+  });
+  return Object.fromEntries(teams.map((t, i) => [t, results[i]?.data ?? null]));
+}
 
 /**
  * Where the server will send a nudge, as far as the browser can tell, in the server's
@@ -127,7 +151,6 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
         const who = lookup(l);
         return who.slackId ? `<@${who.slackId}>` : `@${who.handle || l}`;
       }),
-      ...n.teams.map((t) => `@${t}`),
     ],
     [lookup],
   );
@@ -140,6 +163,8 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
     }
     return out;
   }, [nudge, lookup]);
+
+  const teamSizes = useTeamSizes(nudge?.teams ?? [], !!nudge && !DEMO_ONLY && !config.demoMode);
 
   const preview = useMemo(
     () => (nudge ? buildNudgeMessage(nudge, mentions(nudge), { appUrl: typeof window !== "undefined" ? window.location.origin + withBase("") : undefined }) : null),
@@ -185,7 +210,10 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
           toast({ tone: "warn", title: "Some nudges didn't land", body: failed.map((d: { recipient: string; error?: string }) => `${d.recipient}: ${d.error}`).join("\n") });
         } else {
           const where = json.route?.kind === "team-webhook" ? ` in ${json.route.team}'s channel` : "";
-          toast({ tone: "ok", title: `Nudged ${nudge.recipients.concat(nudge.teams).join(", ")}${where}`, body: NUDGE_LABEL[nudge.kind] });
+          // People, never team handles: the server expanded requested teams into `nudge.recipients`.
+          const people: string[] = json.nudge?.recipients ?? nudge.recipients;
+          const title = people.length ? `Nudged ${people.join(", ")}${where}` : `Posted${where}: no team members could be resolved`;
+          toast({ tone: "ok", title, body: json.nudge?.teamNote ?? NUDGE_LABEL[nudge.kind] });
         }
       }
       recordNudge(key);
@@ -258,9 +286,14 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
                         </span>
                       );
                     })}
-                    {nudge.teams.map((t) => (
-                      <Pill key={t} tone="cyan">@{t}</Pill>
-                    ))}
+                    {nudge.teams.map((t) => {
+                      const n = teamSizes[t];
+                      return (
+                        <Pill key={t} tone="cyan">
+                          {t} ({n == null ? "expands to its members" : `expands to ${n} ${n === 1 ? "person" : "people"}`})
+                        </Pill>
+                      );
+                    })}
                   </div>
                   {(() => {
                     // Workflow posts tag people through their Slack IDs, five per post at most.
