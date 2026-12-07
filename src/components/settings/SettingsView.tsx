@@ -7,6 +7,7 @@ import { useMe } from "@/hooks/useGitHubData";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
 import { demoPulls } from "@/lib/demo";
 import { TeamsSettings } from "./TeamsSettings";
+import { StaleScheduleSettings } from "./StaleScheduleSettings";
 import { LocalMapImport } from "../slack/IdentityEditor";
 import { useSlackIdentities } from "@/hooks/useSlackIdentities";
 import { RepositoriesSettings, repositoriesHint } from "./RepositoriesSettings";
@@ -228,6 +229,10 @@ export function SettingsView() {
             placeholder="https://hooks.slack.com/services/…" className={cx(input, "w-full font-mono")} />
         )}
         {config.slack.mode !== "server" && <p className="mt-2 text-[11px] text-clu/80">Stored only in this browser&apos;s localStorage, sent to your jetwall server only when you nudge, and never included in exports.</p>}
+      </Card>
+
+      <Card id="reminders" title="Review reminders" hint="When the daily stale-PR reminder asks people for reviews, for everyone on this jetwall. Every PR idle past the stale SLA gets one Slack nudge to its reviewers, through its team's Slack.">
+        <StaleScheduleSettings />
       </Card>
 
       <Card title="SLA timers" hint="Drive stale highlighting, scheduled nudges and manual-nudge cooldowns.">

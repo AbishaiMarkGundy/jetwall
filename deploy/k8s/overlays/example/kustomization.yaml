@@ -26,12 +26,6 @@ configMapGenerator:
     files:
       # Shared team workspace: seeds every teammate's browser and drives the CronJobs.
       - JETWALL_CONFIG=workspace.json
-# When stale-PR reminders go out (default 9:30 every day, America/Chicago):
-# patches:
-#   - target: { kind: CronJob, name: jetwall-stale-daily }
-#     patch: |-
-#       - { op: replace, path: /spec/schedule, value: "0 10 * * 1-5" }
-#       - { op: replace, path: /spec/timeZone, value: Europe/Berlin }
 secretGenerator:
   - name: jetwall-secrets
     envs:

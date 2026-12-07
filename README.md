@@ -106,7 +106,7 @@ Median time to first review, median time to merge, merge queue wait, throughput,
 - **Daily team digest.** A post to each team's channel covering the team's own repos (or, for a team that owns none, its members' PRs), titled with that scope (*Platform (24 repos) · daily digest*): sprint progress, needs-review (with @mentions of the people asked, team requests expanded the same way, and stale markers), blockers, ready-to-merge, and WIP-limit breaches. Preview it or post it from **Settings → Teams**.
 - **Per-team preferences.** Each team can switch off individual nudge types, and can mirror queue blockers into its team channel.
 - **Scheduled runs.** `/api/cron/nudges` and `/api/cron/digest`, both stateless and authenticated with `CRON_SECRET`, run by the in-cluster CronJobs or the included GitHub Actions:
-  - **Stale PRs: once a day on a schedule you set** (default 9:30 AM every day, America/Chicago), one reminder for *every* PR that's stale right then (`{"kinds": ["STALE_PR"], "stale": "all"}`). See [Changing when stale reminders go out](#changing-when-stale-reminders-go-out).
+  - **Stale PRs: once a day at the time set in Settings → Review reminders** (default 9:30 AM every day, America/Chicago), one reminder for *every* PR that's stale right then (`{"kinds": ["STALE_PR"], "stale": "all"}`). See [Changing when stale reminders go out](#changing-when-stale-reminders-go-out).
   - **Everything else hourly on weekdays:** unaddressed comments, reviewer follow-ups and merge-queue blockers (`excludeKinds=STALE_PR`).
   - **Digests** daily.
   - The endpoint takes `kinds`, `excludeKinds` (comma-separated in the query, or arrays in the body), `stale=all`, and `cron` + `timeZone`: with a schedule passed in, it sends only if that cron fired in the last `windowMinutes` in that zone, and otherwise answers `{"skipped": true}` without calling GitHub. A bad cron or zone is a 400 with the reason.
@@ -303,7 +303,7 @@ The `deploy/k8s` directory contains Kustomize manifests (Kustomize is built into
 
 - **Stateless Deployment.** 2 replicas, non-root, read-only root filesystem, dropped capabilities, and probes on `/api/healthz`.
 - **Networking and availability:** a Service, a PodDisruptionBudget, and an Ingress (in the example overlay).
-- **CronJobs.** `jetwall-stale-daily` reminds about stale PRs every day at 9:30 `America/Chicago` (change its `schedule` and `timeZone`, see below), `jetwall-nudges` sends the other nudge kinds hourly on weekdays, and `jetwall-digest` runs daily at 14:00 UTC.
+- **CronJobs.** `jetwall-stale-daily` sends the daily stale-PR reminder at the time set in Settings (it checks every 15 minutes), `jetwall-nudges` sends the other nudge kinds hourly on weekdays, and `jetwall-digest` runs daily at 14:00 UTC.
 - **Configuration:** a `ConfigMap` generated from `workspace.json` (defaults), a `Secret` generated from `secrets.env`, and the app-managed `jetwall-teams` Secret with a Role that can touch only it.
 
 ```bash
@@ -324,25 +324,11 @@ Copy [`jetwall-nudges.yml`](.github/workflows/jetwall-nudges.yml) and [`jetwall-
 
 #### Changing when stale reminders go out
 
-Pass a standard 5-field cron and an IANA time zone. The default is `30 9 * * *` in `America/Chicago`: 9:30 every morning, weekends included, with DST handled.
+Set it in **Settings → Review reminders** on the deployed jetwall: a time and *every day* or *weekdays*, or a custom 5-field cron, plus a time zone (DST handled). The card shows the next few send times. Everyone signed in can see it; admins (`JETWALL_ADMINS`) can change it. It's saved in the shared team store, so it applies to the whole instance. The default is 9:30 AM every day, America/Chicago.
 
-- **GitHub Actions:** set the repository variables `JETWALL_STALE_CRON` (for example `0 10 * * 1-5` for 10:00 on weekdays) and `JETWALL_STALE_TZ` (for example `Europe/Berlin`) under **Settings → Secrets and variables → Actions → Variables**. GitHub's own cron is UTC-only and can't read variables, so the workflow checks every 15 minutes and jetwall sends only when your cron fired in the last 15 minutes. Times on a quarter hour go out with the least delay. GitHub sometimes starts scheduled runs late, so a reminder can occasionally go out a few minutes off, or very rarely twice.
-- **Kubernetes:** the CronJob is the schedule. Patch `spec.schedule` and `spec.timeZone` of `jetwall-stale-daily` in your overlay:
+The scheduled jobs (the GitHub workflow's `stale-daily` run and the `jetwall-stale-daily` CronJob) check every 15 minutes with `schedule=saved`, and jetwall sends only when the saved time came up in the last 15 minutes. Times on a quarter hour go out with the least delay. GitHub sometimes starts scheduled runs late, so on Actions a reminder can occasionally go out a few minutes off, or very rarely twice. Kubernetes runs on time.
 
-  ```yaml
-  patches:
-    - target: { kind: CronJob, name: jetwall-stale-daily }
-      patch: |-
-        - { op: replace, path: /spec/schedule, value: "0 10 * * 1-5" }
-        - { op: replace, path: /spec/timeZone, value: Europe/Berlin }
-  ```
-- **Any other scheduler:** call `POST /api/cron/nudges?kinds=STALE_PR&stale=all` at your time, or call it more often with `cron`, `timeZone` and `windowMinutes` set to your interval and let jetwall decide.
-
-**Dry runs.** Use **Settings → Scheduled nudges · dry run**, **Teams → Preview digest**, or call the endpoint directly:
-
-```bash
-curl -X POST "http://localhost:3000/api/cron/digest?dryRun=1" -H "Authorization: Bearer $CRON_SECRET"
-```
+Without a shared store (`JETWALL_TEAM_STORE=none`), set `JETWALL_STALE_CRON` and `JETWALL_TIME_ZONE` on the server instead. Any other scheduler can also call `POST /api/cron/nudges?kinds=STALE_PR&stale=all` at the time it wants, or pass its own `cron`, `timeZone` and `windowMinutes`.
 
 ## Architecture
 

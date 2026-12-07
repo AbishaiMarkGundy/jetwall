@@ -8,6 +8,7 @@
 // stale=all (every currently stale PR, not just ones crossing the SLA in the window:
 // the daily reminder), and cron + timeZone: run only when that schedule fired in the
 // last windowMinutes, for UTC-only schedulers ("30 9 * * *" in America/Chicago).
+// schedule=saved uses the one set in Settings (see /api/settings/stale-schedule).
 //
 // Config precedence: request body `config` > JETWALL_CONFIG > JETWALL_REPOS.
 // Dedup works without storage: see dueNudges() in lib/nudges.ts. Teams can
@@ -24,6 +25,7 @@ import { deliveryMembers } from "@/lib/server/slackMembers";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 import { expandNudge } from "@/lib/server/teamExpansion";
 import { checkTimeZone, CronError, firedWithin, parseCron } from "@/lib/cronExpr";
+import { currentStaleSchedule } from "@/lib/server/staleSchedule";
 import type { NudgeKind } from "@/lib/nudges";
 
 const KIND_SET = new Set<NudgeKind>(["STALE_PR", "UNADDRESSED_COMMENTS", "REVIEWER_FOLLOW_UP", "QUEUE_BLOCKER"]);
@@ -52,10 +54,12 @@ async function handle(req: Request) {
 
   const body = req.method === "POST" ? await req.json().catch(() => null) : null;
 
-  // A schedule passed in: answer "not now" before touching GitHub.
-  const cronExpr = url.searchParams.get("cron") ?? (typeof body?.cron === "string" ? body.cron : null);
+  // A schedule passed in (or schedule=saved: the one set in Settings): answer "not now"
+  // before touching GitHub.
+  const saved = (url.searchParams.get("schedule") ?? body?.schedule) === "saved" ? (await currentStaleSchedule()).schedule : null;
+  const cronExpr = saved?.cron ?? url.searchParams.get("cron") ?? (typeof body?.cron === "string" ? body.cron : null);
   if (cronExpr) {
-    const tz = url.searchParams.get("timeZone") ?? (typeof body?.timeZone === "string" ? body.timeZone : null) ?? process.env.JETWALL_TIME_ZONE ?? "UTC";
+    const tz = saved?.timeZone ?? url.searchParams.get("timeZone") ?? (typeof body?.timeZone === "string" ? body.timeZone : null) ?? process.env.JETWALL_TIME_ZONE ?? "UTC";
     const window = Number(url.searchParams.get("windowMinutes") ?? body?.windowMinutes ?? 15) || 15;
     try {
       if (!firedWithin(parseCron(cronExpr), checkTimeZone(tz), Date.now(), window)) {
