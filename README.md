@@ -1,10 +1,10 @@
 # jetwall
 
-A Tron-inspired, team-first PR workspace for GitHub. It combines a Graphite-style inbox, a Jira- and ADO-style sprint board, a live merge-queue view, team insights, and Slack nudges and daily digests.
+A Tron-inspired, team-first PR workspace for GitHub. It combines a PR inbox, a Jira- and ADO-style sprint board, a live merge-queue view, team insights, and Slack nudges and daily digests.
 
 It's free and open source, and it is built directly on GitHub's GraphQL API with **zero database**.
 
-![The inbox: Graphite-style sections for you or your team](docs/screenshots/inbox.png)
+![The PR inbox: sections for you or your team](docs/screenshots/inbox.png)
 
 ## Download the desktop app
 
@@ -40,7 +40,7 @@ jetwall starts in **Demo Mode**: two sample teams and three sample repos with a 
 ## What's inside
 
 ### Inbox: for you, or for a team · `/inbox`
-- **Graphite-style sections, generalized to teams.** The defaults are *Your changes*, *Needs your review*, *Returned to you*, *Approved*, *Waiting for reviewers*, *Drafts*, *Merging and recently merged*, and *Waiting for author*. A PR can appear in several sections, as in Graphite.
+- **Inbox sections, for you or a team.** The defaults are *Your changes*, *Needs your review*, *Returned to you*, *Approved*, *Waiting for reviewers*, *Drafts*, *Merging and recently merged*, and *Waiting for author*. A PR can appear in several sections.
 - **Viewing as.** Switch between **You** and any **team**. Every section is recomputed for the team's members and GitHub team, so "Needs your review" becomes "Needs Platform's review".
 - **+ Add section.** Build your own filter section from these parts:
   - **Role:** authored by, review requested from, reviewed by, or involving.
@@ -340,7 +340,7 @@ src/
   app/api/cron/{nudges,digest}  stateless scheduled jobs
   app/api/mcp                 MCP server for AI agents (lib/mcp: protocol + tools)
   app/api/{config,me,healthz}   team defaults · session info · probe
-  lib/sections.ts             Graphite-style section filters + person/team perspectives
+  lib/sections.ts             PR inbox section filters + person/team perspectives
   lib/board.ts                sprint board model, flags, swimlanes, drag → GitHub mutation
   lib/sprint.ts               sprint iterations + burnup
   lib/digest.ts               daily team digest (Block Kit)

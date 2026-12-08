@@ -12,7 +12,7 @@ const ctx = (p = me): StatusContext => ({ perspective: p, staleAfterHours: 24, n
 const sectionIds = (prs: ReturnType<typeof pr>[], merged: ReturnType<typeof pr>[] = [], p = me) =>
   Object.fromEntries(evaluateSections(DEFAULT_SECTIONS, prs, merged, ctx(p)).map(({ section, prs }) => [section.id, prs.map((x) => x.number)]));
 
-describe("Graphite-style sections", () => {
+describe("PR inbox sections", () => {
   const mine = { login: "flynn", avatarUrl: "" };
   it("routes your PRs into overlapping sections", () => {
     const approved = pr({ number: 1, author: mine, reviewDecision: "APPROVED" });

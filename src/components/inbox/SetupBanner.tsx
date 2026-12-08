@@ -21,7 +21,7 @@ interface Step {
   optional?: boolean;
 }
 
-/** Graphite-style "Next step" onboarding banner, tuned for getting a team set up. */
+/** "Next step" onboarding banner, tuned for getting a team set up. */
 export function SetupBanner() {
   const { config, hydrated, repos } = useWorkspaceConfig();
   const me = useMe();
