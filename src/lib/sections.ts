@@ -1,7 +1,7 @@
-// Graphite-style inbox sections, evaluated from a *perspective*: either you
+// PR inbox sections, evaluated from a *perspective*: either you
 // (your login + your GitHub teams) or a jetwall team (its members + its GitHub
 // team). Unlike the exclusive triage classifier, sections are filters and a
-// PR may appear in several of them, exactly like Graphite's inbox.
+// PR may appear in several of them, by design.
 import type { InboxSection, SectionStatus, Team } from "./config";
 import { isApproved, isCiFailing, isReadyToLand, isStale, unaddressedThreads } from "./triage";
 import type { PullRequest, Viewer } from "./types";

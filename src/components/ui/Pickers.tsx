@@ -8,7 +8,7 @@ import { cx } from "@/lib/format";
 
 const item = "flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 outline-none data-[highlighted]:bg-wall/10 data-[highlighted]:text-wall";
 
-/** Graphite's "18 repos selected" control. De-selected repos are hidden, not unfetched. */
+/** The "N repos selected" control. De-selected repos are hidden, not unfetched. */
 export function RepoPicker() {
   const repos = useScopedRepos();
   const { config, update } = useWorkspaceConfig();

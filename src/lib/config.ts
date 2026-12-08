@@ -36,7 +36,7 @@ export interface SlackSettings {
 
 export type MergeMethod = "SQUASH" | "MERGE" | "REBASE";
 
-// ── Inbox sections (Graphite-style, filter-based, may overlap) ─────────────
+// ── Inbox sections (filter-based, may overlap) ─────────────
 
 /** Who the PR relates to, relative to the inbox perspective (you, or a team). */
 export type SectionRole = "any" | "authored" | "review_requested" | "reviewed" | "involved";
@@ -95,7 +95,7 @@ const S = (
   collapsed = false,
 ): InboxSection => ({ id, name, role, include, exclude, repos: [], sort: "updated", collapsed });
 
-/** Graphite's default inbox, generalized to work for a person or a team. */
+/** The default PR inbox, built to work for a person or a team. */
 export const DEFAULT_SECTIONS: InboxSection[] = [
   S("your-changes", "Your changes", "authored", [], ["draft"]),
   S("needs-review", "Needs your review", "review_requested", [], ["draft"]),
