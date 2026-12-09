@@ -1,7 +1,8 @@
 import { DEFAULT_WORKSPACE, identityIn } from "./slackIdentity";
 import type { RegistryBackend } from "./teamRegistry";
 
-export type IdentityView = { slackId: string; handle?: string; updatedAt: string; updatedBy?: string };
+/** `source`: "directory" when Jetwall found the person in the Slack directory; otherwise typed in. */
+export type IdentityView = { slackId: string; handle?: string; updatedAt: string; updatedBy?: string; source?: "directory" };
 
 /** GET /api/slack/identities, and every successful POST. */
 export interface SlackIdentitiesPayload {

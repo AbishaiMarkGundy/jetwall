@@ -455,7 +455,7 @@ export function TeamsSettings() {
             {open && t.id !== "demo-open-source" && (
               <div className="border-t border-line p-3 text-xs">
                 <label className={label}>Slack identities</label>
-                <MemberIdentities members={t.members.slice(0, 60)} workspace={t.slackWorkspace} />
+                <MemberIdentities members={t.members.slice(0, 60)} workspace={t.slackWorkspace} teamId={t.id} />
               </div>
             )}
             {open && usingDemoTeams && (

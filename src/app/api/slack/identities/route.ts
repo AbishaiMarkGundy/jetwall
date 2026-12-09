@@ -23,7 +23,7 @@ async function payload(s: SlackIdentities, teams: Team[], actor: Actor, backend:
   const identities: SlackIdentitiesPayload["identities"] = {};
   for (const [login, byWs] of Object.entries(s.members)) {
     identities[login] = Object.fromEntries(
-      Object.entries(byWs).map(([ws, v]) => [ws, { slackId: v.slackId, ...(v.handle ? { handle: v.handle } : {}), updatedAt: v.updatedAt, ...(approver ? { updatedBy: v.updatedBy } : {}) }]),
+      Object.entries(byWs).map(([ws, v]) => [ws, { slackId: v.slackId, ...(v.handle ? { handle: v.handle } : {}), updatedAt: v.updatedAt, ...(v.source === "directory" ? { source: "directory" as const } : {}), ...(approver ? { updatedBy: v.updatedBy } : {}) }]),
     );
   }
   const ws = await serverBotWorkspace();

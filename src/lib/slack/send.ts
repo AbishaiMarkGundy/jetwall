@@ -138,6 +138,27 @@ export interface NudgeResult {
   deliveries: Delivery[];
   /** Nothing was sent, and that's fine (e.g. "no Slack destination"). */
   skipped?: string;
+  /** Some people got a plain "@login" because the Slack directory is still loading. */
+  pendingDirectory?: true;
+}
+
+/** Looks logins up in the Slack directory (see server/slackDirectory). */
+export type DirectoryFn = (logins: string[]) => Promise<{ ids: Map<string, { id: string; handle?: string }>; pending: boolean }>;
+
+/**
+ * Fill in Slack IDs for people with none (no saved ID, no email match) from the directory.
+ * `pending`: someone is still untagged and the directory is still loading.
+ */
+export async function fillFromDirectory<T extends { login: string; slackId: string | null }>(resolved: T[], directory: DirectoryFn | null | undefined): Promise<{ resolved: T[]; pending: boolean }> {
+  const misses = resolved.filter((r) => !r.slackId).map((r) => r.login);
+  if (!misses.length || !directory) return { resolved, pending: false };
+  try {
+    const { ids, pending } = await directory(misses);
+    const out = resolved.map((r) => (r.slackId ? r : { ...r, slackId: ids.get(r.login.toLowerCase())?.id ?? null }));
+    return { resolved: out, pending: pending && out.some((r) => !r.slackId) };
+  } catch {
+    return { resolved, pending: false };
+  }
 }
 
 /** The result when a team (or the whole instance) has no Slack destination. Not an error: Slack is optional. */
@@ -263,19 +284,36 @@ export interface DeliverOpts {
   dmWithoutChannel?: boolean;
   /** The Slack workspace the route posts into (email-lookup cache key). */
   workspaceId?: string;
+  /** Last resort for people with no saved ID or email: the Slack directory. */
+  directory?: DirectoryFn | null;
 }
 
 export async function deliverNudge(nudge: Nudge, members: Members, target: SlackTarget, opts: DeliverOpts = {}): Promise<NudgeResult> {
-  const dryRun = !!opts.dryRun;
   // One client per call, from the routed token (the team's own or the server's).
   const bot = target.botToken ? new WebClient(target.botToken) : null;
   // Destinations that aren't a team's (the user's or server's own webhook) keep one text post.
   const workflowMode: WorkflowMentions = opts.workflowMentions ?? "text-only";
 
   // Resolve every recipient (once each) to a Slack user id where possible.
-  const resolved = await Promise.all(
+  // Saved ID, then email lookup, then the Slack directory, else a plain "@login".
+  const direct = await Promise.all(
     uniqueLogins(nudge.recipients).map(async (login) => ({ login, slackId: await resolveSlackId(bot, memberFor(members, login), opts.workspaceId ?? "default") })),
   );
+  const { resolved, pending } = await fillFromDirectory(direct, opts.directory);
+  const result = await deliverResolved(nudge, members, target, opts, bot, resolved, workflowMode);
+  return pending ? { ...result, pendingDirectory: true } : result;
+}
+
+async function deliverResolved(
+  nudge: Nudge,
+  members: Members,
+  target: SlackTarget,
+  opts: DeliverOpts,
+  bot: WebClient | null,
+  resolved: { login: string; slackId: string | null }[],
+  workflowMode: WorkflowMentions,
+): Promise<NudgeResult> {
+  const dryRun = !!opts.dryRun;
   const plainOf = (login: string) => plainMention(members as Record<string, ResolvedMember>, login);
   const mentionFor = (r: { login: string; slackId: string | null }) => (r.slackId ? `<@${r.slackId}>` : plainOf(r.login));
   // Everyone ahead of the message: tagged people and plain "@handle"s. Never a GitHub
@@ -441,13 +479,14 @@ export function channelTargetFor(r: NudgeRoute): ChannelTarget | null {
   return null;
 }
 
-/** Build a mention function that resolves GitHub logins to Slack users once. */
-export async function mentionResolver(logins: string[], members: Members, botToken: string | null, workspaceId = "default") {
+/** Build a mention function that resolves GitHub logins to Slack users once (saved, email, then directory). */
+export async function mentionResolver(logins: string[], members: Members, botToken: string | null, workspaceId = "default", directory?: DirectoryFn | null) {
   const bot = botToken ? new WebClient(botToken) : null;
-  const ids = new Map<string, string | null>();
-  await Promise.all(
-    [...new Set(logins.map((l) => l.toLowerCase()))].map(async (l) => ids.set(l, await resolveSlackId(bot, memberFor(members, l), workspaceId))),
+  const direct = await Promise.all(
+    [...new Set(logins.map((l) => l.toLowerCase()))].map(async (l) => ({ login: l, slackId: await resolveSlackId(bot, memberFor(members, l), workspaceId) })),
   );
+  const { resolved } = await fillFromDirectory(direct, directory);
+  const ids = new Map(resolved.map((r) => [r.login, r.slackId]));
   return (login: string) => {
     const id = ids.get(login.toLowerCase());
     return id ? `<@${id}>` : plainMention(members as Record<string, ResolvedMember>, login);
