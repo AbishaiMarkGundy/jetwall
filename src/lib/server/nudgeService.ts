@@ -5,6 +5,7 @@ import { deliverNudge, describeRoute, NO_DESTINATION, resolveSlackTarget, routeD
 import { serverBotWorkspace } from "@/lib/slack/workspace";
 import { registryPrimaryTeams, registryTeams } from "./registry";
 import { deliveryMembers } from "./slackMembers";
+import { directoryLookupFor } from "./slackDirectory";
 import { expandNudge, type TeamExpansion } from "./teamExpansion";
 
 export type NudgeOutcome = (NudgeResult & { route: ReturnType<typeof describeRoute>; teamExpansion: TeamExpansion[] }) | {
@@ -50,7 +51,8 @@ export async function sendManualNudge(opts: {
   // Shared identities (for the workspace the post goes to) first, then the server's config, then the caller's own map.
   const workspaceId = routeWorkspace(route, serverWs);
   const members = await deliveryMembers(opts.slackMembers ?? null, workspaceId);
-  const result = await deliverNudge(nudge, members, route.target, { dryRun, appUrl, workspaceId, ...routeDeliveryOpts(route) });
+  const directory = await directoryLookupFor(route.target.botToken, workspaceId);
+  const result = await deliverNudge(nudge, members, route.target, { dryRun, appUrl, workspaceId, directory, ...routeDeliveryOpts(route) });
   if (result.skipped) {
     // Slack is optional: no destination is a result, not an error.
     const reason = result.skipped === NO_DESTINATION && route.team ? `${route.team.name} has no Slack destination` : result.skipped;

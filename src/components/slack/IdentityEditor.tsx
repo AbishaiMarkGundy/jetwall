@@ -1,9 +1,9 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { AtSign, CircleHelp, Trash2, X } from "lucide-react";
+import { AtSign, CircleHelp, RefreshCw, Trash2, X } from "lucide-react";
 import { useState } from "react";
-import { IdentityConflictError, useSlackIdentities, useSlackIdentityChange } from "@/hooks/useSlackIdentities";
+import { IdentityConflictError, useSlackDirectory, useSlackIdentities, useSlackIdentityChange } from "@/hooks/useSlackIdentities";
 import { useWorkspaceConfig } from "@/hooks/useWorkspaceConfig";
 import { cx } from "@/lib/format";
 import { cleanHandle, MEMBER_ID_HELP, slackIdError } from "@/lib/slackIdentity";
@@ -23,6 +23,18 @@ export function identityRowState(current: { slackId?: string; handle?: string } 
   const idError = id ? slackIdError(id) : current ? null : handleChanged ? slackIdError("") : null;
   const changed = (idChanged && !!id) || handleChanged;
   return { valid: changed && !idError && (!!id || !!current), idError, changed };
+}
+
+const SOURCE_HELP = {
+  saved: "Typed in by a person",
+  directory: "Found in the Slack directory by GitHub login",
+  email: "Looked up in Slack by email",
+} as const;
+
+/** Where a person's Slack ID comes from, for the label next to it. Pure (tested). */
+export function identitySource(current: { source?: "directory" } | null, member?: { email?: string } | null): keyof typeof SOURCE_HELP | null {
+  if (current) return current.source === "directory" ? "directory" : "saved";
+  return member?.email ? "email" : null;
 }
 
 /** May the signed-in user edit `login`'s identity (remove: someone else's needs an approver)? */
@@ -56,7 +68,9 @@ export function IdentityRow({
   const ids = useSlackIdentities();
   const change = useSlackIdentityChange();
   const toast = useToast();
+  const { config } = useWorkspaceConfig();
   const current = identityFor(ids.data, login, workspaceId);
+  const source = identitySource(current, config.slackMembers?.[login] ?? config.slackMembers?.[login.toLowerCase()]);
   const ws = workspaceId && workspaceId !== "default" ? { workspaceId } : {};
   const [slackId, setSlackId] = useState<string | null>(null);
   const [handle, setHandle] = useState<string | null>(null);
@@ -155,6 +169,11 @@ export function IdentityRow({
             <Trash2 className="size-3.5" />
           </button>
         )}
+        {source && (
+          <span className="rounded border border-line px-1 text-[10px] text-sub" title={SOURCE_HELP[source]}>
+            {source}
+          </span>
+        )}
         {!editable && ids.data && ids.data.backend !== "none" && <span className="text-[11px] text-mute">Only {login}, a teammate or an approver can set this</span>}
       </div>
       {(s.idError || error) && <p className={cx("mt-1 text-[11px]", error ? "text-fail" : "text-clu", !compact && "sm:pl-[168px]")}>{error ?? s.idError}</p>}
@@ -208,7 +227,7 @@ export function PrimaryTeamSelect({ login }: { login: string }) {
  * "3 of 9 members have no Slack ID, so they won't be tagged." plus a row per member.
  * `workspace`: the team's Slack workspace (its own app's), where these IDs apply.
  */
-export function MemberIdentities({ members, workspace }: { members: string[]; workspace?: { id: string; name: string } | null }) {
+export function MemberIdentities({ members, workspace, teamId: teamIdForWorkspace }: { members: string[]; workspace?: { id: string; name: string } | null; teamId?: string }) {
   const ids = useSlackIdentities();
   if (!ids.data) return null;
   if (ids.data.backend === "none") {
@@ -220,9 +239,11 @@ export function MemberIdentities({ members, workspace }: { members: string[]; wo
     <div>
       {missing.length > 0 && (
         <div className="mb-2 rounded-md border border-clu/40 bg-clu/5 px-3 py-1.5 text-[11px] text-clu">
-          {missing.length} of {members.length} members have no Slack ID, so they won&apos;t be tagged.
+          {missing.length} of {members.length} members have no Slack ID. Jetwall looks them up in the Slack directory by GitHub login; anyone it can&apos;t
+          find gets a plain @mention.
         </div>
       )}
+      <DirectoryStatusLine teamId={workspace && workspace.id !== ids.data.serverWorkspace?.id ? teamIdForWorkspace : undefined} />
       <div className="divide-y divide-line/50">
         {members.map((m) => (
           <div key={m}>
@@ -237,6 +258,32 @@ export function MemberIdentities({ members, workspace }: { members: string[]; wo
           ? `IDs here are for the ${workspace.name} workspace (this team's Slack app). Without one, the app looks people up by email.`
           : "One ID per person per Slack workspace, shared by every team in it."}
       </p>
+    </div>
+  );
+}
+
+/** Pure (tested): what the directory status line says. */
+export function directoryStatusText(d: { state: string; scanned: number; matched: number; error?: string; disabledUntil?: string; builtAt?: string }): string {
+  if (d.state === "disabled") return `Slack directory lookups are off until ${new Date(d.disabledUntil ?? "").toLocaleTimeString()}: ${d.error ?? "Slack refused"}`;
+  if (d.state === "loading") return `Loading the Slack directory… ${d.scanned.toLocaleString()} people scanned`;
+  if (d.state === "ready") return `Slack directory loaded: ${d.scanned.toLocaleString()} scanned, ${d.matched.toLocaleString()} matched${d.error ? ` (last refresh failed: ${d.error})` : ""}`;
+  return d.error ? `Slack directory: ${d.error}` : "Slack directory: loads the first time someone without a Slack ID is nudged";
+}
+
+/** The Slack directory's status, with an approver's refresh button. */
+function DirectoryStatusLine({ teamId }: { teamId?: string }) {
+  const { status, refresh } = useSlackDirectory(teamId);
+  const d = status.data;
+  if (!d?.workspace) return null;
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-sub" data-directory-status={d.state}>
+      <span className={cx(d.state === "disabled" && "text-fail")}>{directoryStatusText(d)}</span>
+      {d.canRefresh && (
+        <Button type="button" size="xs" disabled={refresh.isPending || d.state === "loading"} onClick={() => refresh.mutate()}>
+          <RefreshCw className={cx("size-3", d.state === "loading" && "animate-spin")} /> Refresh Slack directory
+        </Button>
+      )}
+      {refresh.error && <span className="text-clu">{refresh.error.message}</span>}
     </div>
   );
 }

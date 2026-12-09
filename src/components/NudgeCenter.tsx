@@ -70,6 +70,8 @@ function routeLabel(nudge: Nudge, team: Team | null, slack: SlackSettings, serve
 const NudgeCtx = createContext<(n: Nudge | null) => void>(() => {});
 export const useOpenNudge = () => useContext(NudgeCtx);
 
+export const PENDING_DIRECTORY = "Some people couldn't be tagged yet; Slack directory is still loading.";
+
 /** Minimal Slack mrkdwn renderer for previews: links, bold, italics, mentions. */
 function Mrkdwn({ text, names }: { text: string; names?: Record<string, string> }) {
   // Emoji shortcodes first, so ":hourglass_flowing_sand:" isn't read as italics.
@@ -213,7 +215,8 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
           // People, never team handles: the server expanded requested teams into `nudge.recipients`.
           const people: string[] = json.nudge?.recipients ?? nudge.recipients;
           const title = people.length ? `Nudged ${people.join(", ")}${where}` : `Posted${where}: no team members could be resolved`;
-          toast({ tone: "ok", title, body: json.nudge?.teamNote ?? NUDGE_LABEL[nudge.kind] });
+          const body = [json.nudge?.teamNote ?? NUDGE_LABEL[nudge.kind], json.pendingDirectory ? PENDING_DIRECTORY : null].filter(Boolean).join("\n");
+          toast({ tone: json.pendingDirectory ? "info" : "ok", title, body });
         }
       }
       recordNudge(key);
@@ -275,7 +278,9 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
                             </span>
                           ) : (
                             <>
-                              <span>{r} <span className="text-clu">— no Slack ID (won&apos;t be tagged)</span></span>
+                              <span data-plain-mention title="Gets a plain @mention unless Jetwall finds them in the Slack directory">
+                                {r} <span className="text-clu">— plain @mention (no saved Slack ID; checks the Slack directory)</span>
+                              </span>
                               {canAdd && (
                                 <button type="button" className="text-[11px] text-wall hover:underline" onClick={() => setAdding(adding === r ? null : r)}>
                                   Add
@@ -302,7 +307,7 @@ export function NudgeCenter({ children }: { children: ReactNode }) {
                     if (!missing.length && mapped <= 5) return null;
                     return (
                       <div role="status" data-tag-warning className="space-y-0.5 rounded-md border border-clu/40 bg-clu/5 px-3 py-1.5 text-[11px] text-clu">
-                        {missing.map((r) => <div key={r}>{r} has no Slack ID: named in the text, not tagged.</div>)}
+                        {missing.map((r) => <div key={r}>{r} has no saved Slack ID: tagged if found in the Slack directory, otherwise a plain @mention.</div>)}
                         {mapped > 5 && <div>Slack workflows tag up to 5 people per post; the other {mapped - 5} are listed as &quot;also: @…&quot;.</div>}
                       </div>
                     );

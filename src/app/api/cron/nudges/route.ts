@@ -24,6 +24,7 @@ import { registryPrimaryTeams } from "@/lib/server/registry";
 import { deliveryMembers } from "@/lib/server/slackMembers";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 import { expandNudge } from "@/lib/server/teamExpansion";
+import { directoryLookupFor } from "@/lib/server/slackDirectory";
 import { checkTimeZone, CronError, firedWithin, parseCron } from "@/lib/cronExpr";
 import { currentStaleSchedule } from "@/lib/server/staleSchedule";
 import type { NudgeKind } from "@/lib/nudges";
@@ -103,7 +104,8 @@ async function handle(req: Request) {
       if (route.kind === "skipped") return { nudge: n, deliveries: [], preview: undefined, mirror: null, route: describeRoute(route), teamExpansion };
       const workspaceId = routeWorkspace(route, serverWs);
       const members = await membersIn(workspaceId);
-      const r = await deliverNudge(n, members, route.target, { dryRun, appUrl, workspaceId, ...routeDeliveryOpts(route) });
+      const directory = await directoryLookupFor(route.target.botToken, workspaceId);
+      const r = await deliverNudge(n, members, route.target, { dryRun, appUrl, workspaceId, directory, ...routeDeliveryOpts(route) });
       // Mirror merge-queue blockers into the team's channel, unless the nudge already went there.
       const team = n.kind === "QUEUE_BLOCKER" && route.kind === "default" ? route.team : null;
       const dest = team ? teamDestination(team, target, serverWs) : null;

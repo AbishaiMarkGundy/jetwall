@@ -17,6 +17,8 @@ export interface SlackIdentity {
   handle?: string;
   updatedBy: string;
   updatedAt: string;
+  /** How it was found: typed in Settings ("saved", the default) or matched in the Slack directory. */
+  source?: "saved" | "directory";
 }
 
 export interface IdentityAuditEntry {
@@ -92,6 +94,7 @@ export function parseIdentities(raw: unknown): SlackIdentities {
       ...(handle ? { handle } : {}),
       updatedBy: typeof e.updatedBy === "string" ? e.updatedBy.slice(0, 60) : "",
       updatedAt: typeof e.updatedAt === "string" ? e.updatedAt.slice(0, 40) : "",
+      ...(e.source === "directory" ? { source: "directory" as const } : {}),
     };
   };
   for (const [login, v] of Object.entries(src)) {
@@ -336,6 +339,59 @@ export function importIdentities(
   }
   // One revision for the whole import.
   return { next: next === s ? s : { ...next, rev: s.rev + 1 }, imported, rejected };
+}
+
+// ── Slack directory ──────────────────────────────────────────────────────────
+
+/**
+ * JETWALL_GITHUB_LOGIN_SUFFIX: unset = strip any trailing "_<suffix>" (managed GitHub
+ * accounts look like "<id>_<suffix>"); "" = use the login as is; anything else = strip
+ * exactly that suffix.
+ */
+export function loginSuffix(env: string | undefined = process.env.JETWALL_GITHUB_LOGIN_SUFFIX): string | null {
+  return env === undefined ? null : env.trim();
+}
+
+const ANY_SUFFIX = /_[a-z0-9]+$/i;
+
+/**
+ * The Slack username (`user.name`) a GitHub login maps to: the login without its trailing
+ * suffix ("AB12CD_corp" → "ab12cd"), lowercased. The suffix is only stripped when
+ * something is left ("_corp" stays "_corp").
+ */
+export function slackUsernameFor(login: string, suffix: string | null = loginSuffix()): string {
+  const l = login.trim().toLowerCase();
+  if (suffix === "") return l;
+  if (suffix === null) {
+    const m = ANY_SUFFIX.exec(l);
+    return m && m.index > 0 ? l.slice(0, m.index) : l;
+  }
+  const s = suffix.toLowerCase();
+  return l.endsWith(s) && l.length > s.length ? l.slice(0, -s.length) : l;
+}
+
+/**
+ * Save people found in the Slack directory (one revision). Never replaces an identity
+ * already saved for that workspace. Same object when nothing is new.
+ */
+export function recordDirectoryMatches(
+  s: SlackIdentities,
+  matches: readonly { login: string; slackId: string; handle?: string }[],
+  workspaceId: string,
+  now: string,
+): SlackIdentities {
+  const ws = isWorkspaceKey(workspaceId) ? workspaceId : DEFAULT_WORKSPACE;
+  const members = { ...s.members };
+  const entries: IdentityAuditEntry[] = [];
+  for (const m of matches) {
+    const key = lc(m.login);
+    if (!LOGIN_RE.test(key) || slackIdError(m.slackId) || members[key]?.[ws]) continue;
+    const handle = cleanHandle(m.handle);
+    members[key] = { ...members[key], [ws]: { slackId: m.slackId, ...(handle ? { handle } : {}), updatedBy: "jetwall", updatedAt: now, source: "directory" } };
+    entries.push({ at: now, by: "jetwall", login: key, field: "slackId (directory)", ...(ws !== DEFAULT_WORKSPACE ? { workspace: ws } : {}) });
+  }
+  if (!entries.length) return s;
+  return { ...s, rev: s.rev + 1, members, audit: [...s.audit, ...entries].slice(-IDENTITY_AUDIT_MAX) };
 }
 
 // ── Resolution ───────────────────────────────────────────────────────────────

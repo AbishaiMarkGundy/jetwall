@@ -9,6 +9,7 @@ import { DEFAULT_WORKSPACE } from "@/lib/slackIdentity";
 import { deliveryMembers } from "./slackMembers";
 import { mergeTeamMembers, type Nudge } from "@/lib/nudges";
 import type { TeamDigest } from "@/lib/digest";
+import { directoryLookupFor } from "./slackDirectory";
 import { lookupTeams } from "./teamExpansion";
 
 /**
@@ -88,7 +89,8 @@ export async function runDigests(opts: {
         ...digest.blockers.map((b) => b.card.author),
         ...digest.readyToMerge.map((p) => p.author.login),
       ];
-      const mention = await mentionResolver(logins, members, channelTarget?.botToken ?? null, workspaceId);
+      const botToken = channelTarget?.botToken ?? null;
+      const mention = await mentionResolver(logins, members, botToken, workspaceId, await directoryLookupFor(botToken, workspaceId));
       // Digests are for the whole team: no `user` variable, "@handle"s in the text.
       const msg = buildDigestMessage(digest, mention, appUrl, plain);
       const channel = dest?.kind === "team-webhook" ? "team webhook" : channelTarget?.channel && channelTarget.botToken ? channelTarget.channel : channelTarget?.webhookUrl ? "default webhook" : null;

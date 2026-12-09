@@ -6,6 +6,7 @@ import { withBase } from "@/lib/basePath";
 import { demoSlackIdentities, demoSlackIdentityChange } from "@/lib/demo";
 import { IdentityError } from "@/lib/slackIdentity";
 import { identityFor, type SlackIdentitiesPayload, type SlackIdentityImportResult, type SlackIdentityRequest } from "@/lib/slackIdentityApi";
+import type { DirectoryPayload } from "@/lib/slackDirectoryApi";
 import { ApiError } from "./useGitHubData";
 import { useWorkspaceConfig } from "./useWorkspaceConfig";
 
@@ -84,4 +85,37 @@ export function useIdentityLookup() {
     },
     [ids.data, config.slackMembers],
   );
+}
+
+/** The Slack directory index: status, and an approver's refresh. Polls while it loads. */
+export function useSlackDirectory(teamId?: string | null) {
+  const { config, hydrated } = useWorkspaceConfig();
+  const qc = useQueryClient();
+  const qs = teamId ? `?teamId=${encodeURIComponent(teamId)}` : "";
+  const key = ["slack-directory", teamId ?? null];
+  const status = useQuery<DirectoryPayload>({
+    queryKey: key,
+    queryFn: async () => {
+      const res = await fetch(withBase(`/api/slack/directory${qs}`), { cache: "no-store" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new ApiError(json?.error ?? `Request failed (${res.status})`, res.status);
+      return json as DirectoryPayload;
+    },
+    enabled: hydrated && !config.demoMode,
+    refetchInterval: (q) => (q.state.data?.state === "loading" ? 3000 : false),
+    retry: false,
+  });
+  const refresh = useMutation({
+    mutationFn: async () => {
+      const res = await fetch(withBase(`/api/slack/directory${qs}`), { method: "POST" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new ApiError(json?.error ?? `Request failed (${res.status})`, res.status);
+      return json as DirectoryPayload;
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(key, { ...data, state: "loading" });
+      void qc.invalidateQueries({ queryKey: [KEY] });
+    },
+  });
+  return { status, refresh };
 }
