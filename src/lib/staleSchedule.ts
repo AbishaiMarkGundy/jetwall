@@ -12,6 +12,14 @@ export interface StaleSchedule {
   updatedAt?: string;
 }
 
+/** A team's own daily schedule (digest + stale reminders). */
+export type TeamSchedule = Pick<StaleSchedule, "cron" | "timeZone">;
+
+/** The schedule a team's daily digest and stale reminders follow: its own, else the instance default. */
+export function teamSchedule(team: { schedule?: TeamSchedule | null } | null | undefined, instanceDefault: TeamSchedule): TeamSchedule {
+  return team?.schedule ?? instanceDefault;
+}
+
 export const DEFAULT_STALE_SCHEDULE: StaleSchedule = { cron: "30 9 * * *", timeZone: "America/Chicago" };
 
 /** The cron from a time ("09:30") and days, for the Settings form's simple mode. */

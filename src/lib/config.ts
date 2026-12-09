@@ -1,4 +1,5 @@
 import { DEMO_ONLY } from "./demoOnly";
+import { parseStaleSchedule, type TeamSchedule } from "./staleSchedule";
 
 // Workspace configuration: persisted in localStorage (zero DB) and
 // exportable/importable as JSON. The same shape is accepted by the cron
@@ -174,6 +175,8 @@ export interface Team {
   workflowMentions: WorkflowMentions;
   /** Repos this team owns ("owner/name", lowercase). A repo belongs to at most one team. */
   repos: string[];
+  /** When this team's daily digest and stale reminders go out. Null: the instance default (Settings). */
+  schedule: TeamSchedule | null;
   /** Shared teams: bumped on every write; updates must name the rev they started from. */
   rev?: number;
 }
@@ -206,6 +209,7 @@ export function newTeam(name: string, members: string[] = []): Team {
     notify: { ...DEFAULT_NOTIFY },
     workflowMentions: "slots",
     repos: [],
+    schedule: null,
   };
 }
 
@@ -309,6 +313,12 @@ function parseSection(v: unknown, i: number): InboxSection | null {
   };
 }
 
+function parseTeamSchedule(v: unknown): TeamSchedule | null {
+  if (!v || typeof v !== "object") return null;
+  const p = parseStaleSchedule(v);
+  return p.ok ? { cron: p.schedule.cron, timeZone: p.schedule.timeZone } : null;
+}
+
 export function parseTeam(v: unknown, i = 0): Team | null {
   const o = obj(v);
   const name = str(o.name, 60);
@@ -349,6 +359,7 @@ export function parseTeam(v: unknown, i = 0): Team | null {
     },
     workflowMentions: parseWorkflowMentions(o.workflowMentions),
     repos: teamRepos(o.repos),
+    schedule: parseTeamSchedule(o.schedule),
     ...(Number.isInteger(o.rev) && (o.rev as number) > 0 ? { rev: o.rev as number } : {}),
   };
 }

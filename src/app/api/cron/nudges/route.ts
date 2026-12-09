@@ -8,7 +8,8 @@
 // stale=all (every currently stale PR, not just ones crossing the SLA in the window:
 // the daily reminder), and cron + timeZone: run only when that schedule fired in the
 // last windowMinutes, for UTC-only schedulers ("30 9 * * *" in America/Chicago).
-// schedule=saved uses the one set in Settings (see /api/settings/stale-schedule).
+// schedule=teams: each team's own daily schedule (else the instance default), and only
+// nudges routed to a team that's due go out. schedule=saved: the instance default only.
 //
 // Config precedence: request body `config` > JETWALL_CONFIG > JETWALL_REPOS.
 // Dedup works without storage: see dueNudges() in lib/nudges.ts. Teams can
@@ -25,8 +26,8 @@ import { deliveryMembers } from "@/lib/server/slackMembers";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 import { expandNudge } from "@/lib/server/teamExpansion";
 import { directoryLookupFor } from "@/lib/server/slackDirectory";
-import { checkTimeZone, CronError, firedWithin, parseCron } from "@/lib/cronExpr";
-import { currentStaleSchedule } from "@/lib/server/staleSchedule";
+import { scheduleGate } from "@/lib/server/scheduleGate";
+import { pickTeam } from "@/lib/teamRepos";
 import type { NudgeKind } from "@/lib/nudges";
 
 const KIND_SET = new Set<NudgeKind>(["STALE_PR", "UNADDRESSED_COMMENTS", "REVIEWER_FOLLOW_UP", "QUEUE_BLOCKER"]);
@@ -55,27 +56,16 @@ async function handle(req: Request) {
 
   const body = req.method === "POST" ? await req.json().catch(() => null) : null;
 
-  // A schedule passed in (or schedule=saved: the one set in Settings): answer "not now"
-  // before touching GitHub.
-  const saved = (url.searchParams.get("schedule") ?? body?.schedule) === "saved" ? (await currentStaleSchedule()).schedule : null;
-  const cronExpr = saved?.cron ?? url.searchParams.get("cron") ?? (typeof body?.cron === "string" ? body.cron : null);
-  if (cronExpr) {
-    const tz = saved?.timeZone ?? url.searchParams.get("timeZone") ?? (typeof body?.timeZone === "string" ? body.timeZone : null) ?? process.env.JETWALL_TIME_ZONE ?? "UTC";
-    const window = Number(url.searchParams.get("windowMinutes") ?? body?.windowMinutes ?? 15) || 15;
-    try {
-      if (!firedWithin(parseCron(cronExpr), checkTimeZone(tz), Date.now(), window)) {
-        return Response.json({ dryRun, skipped: true, reason: `Not scheduled now ("${cronExpr}" in ${tz}, checked the last ${window} min)`, nudges: [] });
-      }
-    } catch (err) {
-      if (err instanceof CronError) return Response.json({ error: `Bad schedule: ${err.message}` }, { status: 400 });
-      throw err;
-    }
-  }
   const config = await cronWorkspace(body);
   const repos = parseRepos(config?.repos ?? []);
   if (!config || !repos.length) {
     return Response.json({ error: "No repositories configured (body.config.repos, JETWALL_CONFIG or JETWALL_REPOS)" }, { status: 400 });
   }
+  // A schedule (schedule=teams: each team's own; schedule=saved: the instance default;
+  // or cron + timeZone): answer "not now" before touching GitHub.
+  const gate = await scheduleGate(url, body, config.teams);
+  if ("error" in gate) return Response.json({ error: gate.error }, { status: 400 });
+  if (!gate.run) return Response.json({ dryRun, skipped: true, reason: gate.reason, nudges: [] });
   const windowMinutes = Number(url.searchParams.get("windowMinutes") ?? body?.windowMinutes ?? process.env.JETWALL_CRON_WINDOW_MINUTES ?? 60) || 60;
   const repeatEveryHours = Number(body?.repeatEveryHours ?? process.env.JETWALL_REPEAT_HOURS ?? 24) || 24;
 
@@ -85,7 +75,10 @@ async function handle(req: Request) {
 
   const { pulls, errors } = await fetchScopedPullRequests(createGitHubClient(token), repos);
   const primaryTeams = await registryPrimaryTeams();
-  const due = applyTeamPreferences(dueNudges(pulls, config.sla, { windowMinutes, repeatEveryHours, kinds, excludeKinds, staleMode }), config.teams, primaryTeams);
+  const all = applyTeamPreferences(dueNudges(pulls, config.sla, { windowMinutes, repeatEveryHours, kinds, excludeKinds, staleMode }), config.teams, primaryTeams);
+  // Per-team schedules: only nudges whose team (same routing as delivery) is due now.
+  const teamGate = gate.teams;
+  const due = teamGate ? all.filter((n) => teamGate.isDue(pickTeam(n, config.teams, primaryTeams).team)) : all;
   const target = resolveSlackTarget(null); // cron always uses server-side Slack credentials
   const appUrl = process.env.JETWALL_APP_URL || url.origin;
   const serverWs = await serverBotWorkspace();
@@ -132,6 +125,7 @@ async function handle(req: Request) {
     ...(kinds ? { kinds } : {}),
     ...(excludeKinds ? { excludeKinds } : {}),
     stale: staleMode,
+    ...(teamGate ? { dueTeams: teamGate.dueTeams, defaultDue: teamGate.defaultDue } : {}),
     scanned: pulls.length,
     repos,
     githubErrors: errors,

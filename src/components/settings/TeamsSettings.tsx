@@ -29,6 +29,8 @@ import { BlockPreview } from "../NudgeCenter";
 import { Button, Pill } from "../ui/primitives";
 import { useToast } from "../ui/Toast";
 import { MemberIdentities } from "../slack/IdentityEditor";
+import { ScheduleFields } from "./ScheduleFields";
+import { DEFAULT_STALE_SCHEDULE } from "@/lib/staleSchedule";
 import { TeamSlackApp } from "../slack/TeamSlackApp";
 import { ListEditor } from "../ui/ListEditor";
 import { withBase } from "@/lib/basePath";
@@ -408,6 +410,24 @@ export function TeamsSettings() {
                         <>One post per nudge, tagging everyone. Variables: <code className="font-mono text-ink">text</code> and <code className="font-mono text-ink">user1</code>…<code className="font-mono text-ink">user5</code> (each Slack user ID); message: <code className="font-mono text-ink">{"{user1} {user2} {user3} {user4} {user5} {text}"}</code>. A 6th person on is named in the text (&quot;also: @…&quot;). Digests send only <code className="font-mono text-ink">text</code>.</>
                       )}
                     </p>
+                  </div>
+                </div>
+
+                <div>
+                  <label className={label}>Daily digest &amp; reminders</label>
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-3 text-sub/80">
+                      <label className="flex cursor-pointer items-center gap-1.5">
+                        <input type="radio" name={`schedule-${t.id}`} checked={!t.schedule} onChange={() => setTeam(t.id, { schedule: null })} className="accent-wall" />
+                        Use the default (Settings → Default daily schedule)
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-1.5">
+                        <input type="radio" name={`schedule-${t.id}`} checked={!!t.schedule} onChange={() => setTeam(t.id, { schedule: t.schedule ?? { ...DEFAULT_STALE_SCHEDULE } })} className="accent-wall" />
+                        Custom
+                      </label>
+                    </div>
+                    {t.schedule && <ScheduleFields value={t.schedule} onChange={(v) => setTeam(t.id, { schedule: v })} idPrefix={`jw-team-${t.id}`} />}
+                    <p className="text-[11px] text-sub/60">When this team&apos;s daily digest and stale-PR reminders go out. Comment, follow-up and merge-queue nudges stay hourly.</p>
                   </div>
                 </div>
 

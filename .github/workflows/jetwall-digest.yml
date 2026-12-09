@@ -1,5 +1,8 @@
 # Daily Slack team digests for jetwall (sprint progress, review backlog,
 # blockers, WIP-limit breaches), one post per team with digests enabled.
+# Scheduled digests now go out from jetwall-nudges.yml at each team's own daily time
+# (Settings → Teams; default 9:30 AM America/Chicago). This workflow is for sending
+# or previewing every team's digest by hand.
 # Not needed on Kubernetes: deploy/k8s ships an in-cluster CronJob instead.
 #
 # Secrets: JETWALL_URL, CRON_SECRET (same as the jetwall server's).
@@ -7,8 +10,6 @@
 name: jetwall digest
 
 on:
-  schedule:
-    - cron: "0 14 * * 1-5" # 14:00 UTC, weekdays
   workflow_dispatch:
     inputs:
       dry_run:

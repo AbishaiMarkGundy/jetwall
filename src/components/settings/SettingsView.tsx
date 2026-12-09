@@ -231,7 +231,7 @@ export function SettingsView() {
         {config.slack.mode !== "server" && <p className="mt-2 text-[11px] text-clu/80">Stored only in this browser&apos;s localStorage, sent to your jetwall server only when you nudge, and never included in exports.</p>}
       </Card>
 
-      <Card id="reminders" title="Review reminders" hint="When the daily stale-PR reminder asks people for reviews, for everyone on this jetwall. Every PR idle past the stale SLA gets one Slack nudge to its reviewers, through its team's Slack.">
+      <Card id="reminders" title="Default daily schedule" hint="When each team's daily digest and stale-PR reminders go out, unless the team sets its own time (Settings → Teams). Every PR idle past the stale SLA gets one Slack nudge to its reviewers, through its team's Slack.">
         <StaleScheduleSettings />
       </Card>
 

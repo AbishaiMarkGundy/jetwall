@@ -1,9 +1,12 @@
 // Scheduled daily team digests (see deploy/k8s CronJob and
 // .github/workflows/jetwall-nudges.yml). Posts one digest per team whose
-// notify.digest is on, to its Slack channel / webhook.
+// notify.digest is on, to its Slack channel / webhook. With schedule=teams (what the
+// schedulers send every 15 minutes), only teams whose own daily schedule is due now;
+// schedule=saved / cron + timeZone work as on /api/cron/nudges.
 import { runDigests } from "@/lib/server/digests";
 import { cronAuthorized, resolveGitHubToken, serverGitHubToken } from "@/lib/server/token";
 import { cronWorkspace } from "@/lib/server/workspace";
+import { scheduleGate } from "@/lib/server/scheduleGate";
 import { DEMO_ONLY, demoOnlyResponse } from "@/lib/demoOnly";
 
 async function handle(req: Request) {
@@ -21,8 +24,12 @@ async function handle(req: Request) {
   const body = req.method === "POST" ? await req.json().catch(() => null) : null;
   const config = await cronWorkspace(body);
   if (!config) return Response.json({ error: "No workspace configured (body.config, JETWALL_CONFIG or JETWALL_REPOS)" }, { status: 400 });
-  const teams = config.teams.filter((t) => t.notify.digest);
-  if (!teams.length) return Response.json({ dryRun, runs: [], note: "No teams with digests enabled" });
+  const gate = await scheduleGate(url, body, config.teams);
+  if ("error" in gate) return Response.json({ error: gate.error }, { status: 400 });
+  if (!gate.run) return Response.json({ dryRun, skipped: true, reason: gate.reason, runs: [] });
+  const teamGate = gate.teams;
+  const teams = config.teams.filter((t) => t.notify.digest && (!teamGate || teamGate.isDue(t)));
+  if (!teams.length) return Response.json({ dryRun, runs: [], note: teamGate ? "No team with digests enabled is due now" : "No teams with digests enabled" });
 
   try {
     const result = await runDigests({ config, token, teams, dryRun, appUrl: process.env.JETWALL_APP_URL || url.origin });
