@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Desktop build output.
     "dist-desktop/**",
+    // CLI bundle.
+    "cli/dist/**",
   ]),
   {
     // The Electron main process and build hooks are plain CommonJS for Node.

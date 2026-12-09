@@ -1,0 +1,13 @@
+{
+  "name": "jetwall",
+  "version": "0.1.0",
+  "description": "Your GitHub pull request to-do list in the terminal: what to review, respond to, update and ship.",
+  "license": "MIT",
+  "type": "module",
+  "bin": { "jetwall": "dist/jetwall.mjs" },
+  "files": ["dist/jetwall.mjs", "README.md"],
+  "engines": { "node": ">=20" },
+  "keywords": ["github", "pull-requests", "code-review", "cli"],
+  "repository": { "type": "git", "url": "git+https://github.com/AbishaiMarkGundy/jetwall.git", "directory": "cli" },
+  "homepage": "https://github.com/AbishaiMarkGundy/jetwall/tree/main/cli#readme"
+}

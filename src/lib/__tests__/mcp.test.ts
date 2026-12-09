@@ -20,6 +20,7 @@ const gh = vi.hoisted(() => ({
   pulls: [] as unknown[],
   teams: {} as Record<string, string[]>,
 }));
+vi.mock("next/server", async (orig) => ({ ...(await orig<typeof import("next/server")>()), connection: async () => {} }));
 vi.mock("@/lib/server/githubToken", () => ({
   verifyGitHubToken: async (raw: unknown) => {
     gh.verifyCalls++;
@@ -58,6 +59,7 @@ vi.mock("@/lib/server/registry", async (orig) => ({
 }));
 
 const { POST, GET } = await import("../../app/api/mcp/route");
+const { GET: actionsGet } = await import("../../app/api/v1/me/actions/route");
 const { resetMcpState, scrub } = await import("../mcp/http");
 const { resetMcpCooldowns, TOOLS } = await import("../mcp/tools");
 const { registryBackend } = await import("../server/registry");
@@ -134,7 +136,7 @@ describe("protocol", () => {
   it("tools/list: read-only tools are marked so; the two writes aren't", async () => {
     const { json } = await rpc("tools/list");
     const tools = json.result.tools as { name: string; inputSchema: unknown; annotations: { readOnlyHint: boolean } }[];
-    expect(tools.map((t) => t.name)).toEqual(["whoami", "list_teams", "list_pull_requests", "get_pull_request", "get_merge_queue", "team_digest", "preview_nudge", "send_nudge", "prioritize_pr"]);
+    expect(tools.map((t) => t.name)).toEqual(["whoami", "my_action_items", "list_teams", "list_pull_requests", "get_pull_request", "get_merge_queue", "team_digest", "preview_nudge", "send_nudge", "prioritize_pr"]);
     expect(tools.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name)).toEqual(["send_nudge", "prioritize_pr"]);
     for (const t of tools) expect(t.inputSchema).toMatchObject({ type: "object" });
   });
@@ -286,5 +288,62 @@ describe("secrets", () => {
     const outs = await Promise.all(["whoami", "list_teams", "list_pull_requests", "get_merge_queue"].map((n) => call(n)));
     for (const o of outs) expect(o.text).not.toMatch(/xox[a-z]-|hooks\.slack\.com|ghp_/);
     expect(DEFAULT_SLA.nudgeCooldownHours).toBeGreaterThan(0);
+  });
+});
+
+describe("my action items (MCP tool and GET /api/v1/me/actions)", () => {
+  beforeEach(() => {
+    gh.pulls = [
+      ...gh.pulls,
+      pr({ id: "PR_4", number: 4, repo: "encom/grid", author: { login: "alan", avatarUrl: "" }, mergeable: "CONFLICTING", lastCommitAt: iso(30) }),
+      pr({ id: "PR_5", number: 5, repo: "encom/grid", author: { login: "alan", avatarUrl: "" }, reviewDecision: "APPROVED" }),
+    ];
+  });
+
+  it("MCP: one call, four buckets", async () => {
+    const r = await call("my_action_items");
+    expect(r.isError).toBeFalsy();
+    const out = r.data as unknown as { login: string; counts: Record<string, number>; items: Record<string, { number: number; nextStep: string }[]> };
+    expect(out.login).toBe("alan");
+    expect(out.counts).toEqual({ review: 1, respond: 0, update: 1, ship: 1 });
+    expect(out.items.review.map((i) => i.number)).toEqual([2]);
+    expect(out.items.update[0]).toMatchObject({ number: 4, nextStep: "Resolve the conflicts with main" });
+    expect(out.items.ship.map((i) => i.number)).toEqual([5]);
+  });
+
+  it("MCP: a bucket filter, and an unknown team is a tool error", async () => {
+    const r = await call("my_action_items", { bucket: "ship" });
+    expect((r.data as unknown as { total: number }).total).toBe(1);
+    const bad = await call("my_action_items", { team: "Nope" });
+    expect(bad.isError).toBe(true);
+    expect(String(bad.data)).toContain('No team "Nope"');
+  });
+
+  const get = (q = "", headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` }) =>
+    actionsGet(new Request(`http://jetwall.test/api/v1/me/actions${q}`, { headers })).then(async (r) => ({ status: r.status, json: await r.json(), headers: r.headers }));
+
+  it("API: the same list, versioned JSON", async () => {
+    const { status, json } = await get("?bucket=update,ship");
+    expect(status).toBe(200);
+    expect(json).toMatchObject({ version: 1, login: "alan", counts: { review: 0, update: 1, ship: 1 }, total: 2 });
+    expect(typeof json.generatedAt).toBe("string");
+    expect(JSON.stringify(json)).not.toContain(TOKEN);
+  });
+
+  it("API: a bad token is a 401; cross-site is refused; JETWALL_API=false turns it off", async () => {
+    gh.verify = async () => ({ ok: false, login: "", avatarUrl: null, scopes: null, reason: "invalid" });
+    const bad = await get("", { authorization: "Bearer ghp_nopeNOPEnopeNOPEnope1234" });
+    expect(bad.status).toBe(401);
+    expect(bad.headers.get("www-authenticate")).toMatch(/Bearer/);
+    gh.verify = async () => ({ ok: true, login: "alan", avatarUrl: null, scopes: ["repo", "read:org"], reason: undefined });
+    expect((await get("", { authorization: `Bearer ${TOKEN}`, origin: "https://evil.example", "sec-fetch-site": "cross-site" })).status).toBe(403);
+    vi.stubEnv("JETWALL_API", "false");
+    expect((await get()).status).toBe(404);
+  });
+
+  it("API: an unknown team is a 400", async () => {
+    const { status, json } = await get("?team=Nope");
+    expect(status).toBe(400);
+    expect(json.error).toContain("No team");
   });
 });
