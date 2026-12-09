@@ -1,3 +1,4 @@
+import { parseStaleSchedule } from "./staleSchedule";
 import { BOT_TOKEN_RE, parseTeam, type Team, type WorkflowMentions } from "./config";
 
 export const WORKFLOW_MENTION_LABEL: Record<WorkflowMentions, string> = {
@@ -80,6 +81,7 @@ export function describeChange(before: Team | undefined, after: Team, kind: Prop
   if (JSON.stringify(before.wipLimits) !== JSON.stringify(after.wipLimits)) out.push("WIP limits changed");
   if (before.slackChannel !== after.slackChannel) out.push(`Slack channel → ${after.slackChannel || "none"}`);
   if (JSON.stringify(before.notify) !== JSON.stringify(after.notify)) out.push("Notification settings changed");
+  if (JSON.stringify(before.schedule ?? null) !== JSON.stringify(after.schedule ?? null)) out.push(after.schedule ? `Daily schedule → ${after.schedule.cron} (${after.schedule.timeZone})` : "Daily schedule → instance default");
   const repoAdds = after.repos.filter((r) => !before.repos.includes(r));
   const repoDrops = before.repos.filter((r) => !after.repos.includes(r));
   if (repoAdds.length) out.push(`Own ${repoAdds.join(", ")}`);
@@ -95,7 +97,7 @@ export function describeChange(before: Team | undefined, after: Team, kind: Prop
 // members, webhook or sprint.
 
 /** Team fields a patch may change. The webhook is separate: it can be set, or removed explicitly. */
-export const PATCH_FIELDS = ["name", "members", "githubTeam", "slackChannel", "sprint", "wipLimits", "notify", "workflowMentions", "repos"] as const;
+export const PATCH_FIELDS = ["name", "members", "githubTeam", "slackChannel", "sprint", "wipLimits", "notify", "workflowMentions", "repos", "schedule"] as const;
 export type PatchField = (typeof PATCH_FIELDS)[number];
 
 export type TeamPatch = Partial<Pick<Team, PatchField>> & {
@@ -162,6 +164,12 @@ export function parseTeamPatch(raw: unknown): { patch: TeamPatch } | { error: st
       const name = typeof o.name === "string" ? o.name.trim() : "";
       if (!name) return { error: "A team needs a name" };
       patch.name = parseTeam({ name })!.name;
+    } else if (f === "schedule") {
+      if (o.schedule !== null) {
+        const p = parseStaleSchedule(o.schedule);
+        if (!p.ok) return { error: `Bad schedule: ${p.error}` };
+      }
+      patch.schedule = parsed.schedule;
     } else if (f === "slackChannel") {
       const err = channelError(typeof o.slackChannel === "string" ? o.slackChannel : "");
       if (err) return { error: err };

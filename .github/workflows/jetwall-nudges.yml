@@ -8,11 +8,12 @@
 # Two runs:
 #   hourly       unaddressed comments, reviewer follow-ups, merge-queue blockers
 #                (weekdays, at :07 UTC).
-#   stale-daily  every stale PR, once a day at the time set in jetwall's Settings
-#                → Review reminders (default 9:30 AM every day, America/Chicago).
-#                This checks every 15 minutes and jetwall sends only when that
-#                time came up in the last 15 minutes (in its zone, DST included).
-#                Times on a quarter hour (:00/:15/:30/:45) go out with the least delay.
+#   daily        each team's daily digest and stale-PR reminders, at that team's own
+#                schedule (Settings → Teams; default: Settings → Default daily
+#                schedule, 9:30 AM every day, America/Chicago). This checks every
+#                15 minutes and jetwall sends only for teams whose time came up in
+#                the last 15 minutes (in their zone, DST included). Times on a
+#                quarter hour (:00/:15/:30/:45) go out with the least delay.
 #
 # Setup (repo → Settings → Secrets and variables → Actions):
 #   secrets.JETWALL_URL     e.g. https://jetwall.your-team.dev
@@ -25,13 +26,13 @@ name: jetwall nudges
 on:
   schedule:
     - cron: "7 * * * 1-5" # hourly at :07, weekdays (UTC)
-    - cron: "*/15 * * * *" # stale reminder check (sends only at the time set in Settings)
+    - cron: "*/15 * * * *" # daily digest + stale reminders check (sends only for teams due now)
   workflow_dispatch:
     inputs:
       run:
         description: "Which run"
         type: choice
-        options: [hourly, stale-daily]
+        options: [hourly, stale-daily, digest]
         default: hourly
       dry_run:
         description: "Preview only (send nothing)"
@@ -82,10 +83,21 @@ jobs:
           esac
           RUN="${RUN:-hourly}"
           # Stale PRs get one daily reminder; the hourly run handles everything else.
-          # stale-check: jetwall sends only if its saved reminder time came up in the last 15 min.
-          # stale-daily (by hand): send now.
+          # stale-check: jetwall sends digests and stale reminders for teams whose daily time came up
+          # in the last 15 min. stale-daily / digest (by hand): send now, for every team.
+          post() { # path, body
+            curl --fail-with-body -sS -X POST "${JETWALL_URL%/}$1?dryRun=${DRY_RUN}" \
+              -H "Authorization: Bearer ${CRON_SECRET}" -H "Content-Type: application/json" --data "$2"
+          }
+          withConfig() { if [ -f jetwall.config.json ]; then jq -c "{config: .} + $1" jetwall.config.json; else jq -nc "$1"; fi; }
+          if [ "${RUN}" = "stale-check" ] || [ "${RUN}" = "digest" ]; then
+            if [ "${RUN}" = "digest" ]; then DOPTS='{}'; else DOPTS='{schedule: "teams", windowMinutes: 15}'; fi
+            post /api/cron/digest "$(withConfig "${DOPTS}")" | tee digest.json | jq '{dryRun, skipped, reason, runs: [.runs[]? | {team, channel, ok: .delivery.ok}]}'
+            echo "### jetwall digest: $(jq '.runs | length' digest.json) team(s), dry run: ${DRY_RUN}" >> "$GITHUB_STEP_SUMMARY"
+            if [ "${RUN}" = "digest" ]; then exit 0; fi
+          fi
           if [ "${RUN}" = "stale-check" ]; then
-            OPTS='{kinds: ["STALE_PR"], stale: "all", schedule: "saved", windowMinutes: 15}'
+            OPTS='{kinds: ["STALE_PR"], stale: "all", schedule: "teams", windowMinutes: 15}'
           elif [ "${RUN}" = "stale-daily" ]; then
             OPTS='{kinds: ["STALE_PR"], stale: "all"}'
           else
