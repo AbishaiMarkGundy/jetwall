@@ -38,6 +38,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run cli:build
+      - run: node cli/dist/jetwall.mjs --help
   k8s:
     runs-on: ubuntu-latest
     steps:

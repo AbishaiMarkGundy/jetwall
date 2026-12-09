@@ -19,6 +19,8 @@ import { sendManualNudge } from "@/lib/server/nudgeService";
 import { isApprover, registryBackend, registryPrimaryTeams } from "@/lib/server/registry";
 import { cronWorkspace } from "@/lib/server/workspace";
 import { ToolError, type ToolDef } from "./protocol";
+import { BUCKETS, parseBuckets } from "@/lib/actions";
+import { ActionsError, loadActions } from "@/lib/server/myActions";
 
 export interface McpContext {
   login: string;
@@ -184,6 +186,36 @@ export const TOOLS: ToolDef<McpContext>[] = [
       const config = await workspace();
       const l = ctx.login.toLowerCase();
       return { login: ctx.login, via: ctx.source, approver: isApprover(ctx.login), teams: config.teams.filter((t) => t.members.some((m) => m.toLowerCase() === l)).map((t) => t.name) };
+    },
+  },
+  {
+    name: "my_action_items",
+    title: "My action items",
+    description:
+      "Call this for \"what should I do next?\": everything waiting on the user (or a team), in four buckets, longest-waiting first. " +
+      "review: reviews requested from them or their GitHub team, and PRs with new commits since their review. " +
+      "respond: their PRs with changes requested or review threads where a reviewer spoke last. " +
+      "update: their PRs with merge conflicts, failing CI, a branch behind its base, or evicted from the merge queue. " +
+      "ship: their PRs that are approved and green but not merged or queued. Each item has the reasons and the next step.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        team: TEAM,
+        bucket: { type: "string", enum: ["review", "respond", "update", "ship"], description: "Only this bucket" },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "Per bucket; default 25" },
+      },
+      additionalProperties: false,
+    },
+    annotations: READ,
+    run: async (a, ctx) => {
+      try {
+        const out = await loadActions(ctx, { team: typeof a.team === "string" ? a.team : null, buckets: parseBuckets(a.bucket) });
+        const limit = typeof a.limit === "number" ? a.limit : 25;
+        return { ...out, items: Object.fromEntries(BUCKETS.map((b) => [b, out.items[b].slice(0, limit)])) };
+      } catch (err) {
+        if (err instanceof ActionsError) throw new ToolError(err.message);
+        throw err;
+      }
     },
   },
   {

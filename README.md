@@ -135,6 +135,37 @@ Every page also works on a phone-sized screen.
 
 ![Command palette](docs/screenshots/palette.png)
 
+## What's waiting on me: CLI, API and MCP
+
+One list of what to do next, from the same rules everywhere (the app's inbox sections, the board's blocked flags and the nudge rules), longest-waiting first:
+
+| Bucket | What's in it |
+| --- | --- |
+| **review** | Reviews requested from you or your GitHub team; PRs with new commits since you reviewed |
+| **respond** | Your PRs with changes requested, or review threads where a reviewer spoke last |
+| **update** | Your PRs with merge conflicts, failing CI, a branch behind its base, or evicted from the merge queue |
+| **ship** | Your PRs that are approved and green but not merged or queued |
+
+Each item says why it's there and the next step ("Resolve the conflicts with main", "Reply to 2 threads (src/api.ts)").
+
+**CLI.** `jetwall todo` prints the four buckets with clickable links. It reads GitHub directly with `gh auth token` (or `GITHUB_TOKEN`), across `--repos` or the repos you're most involved in, or asks your Jetwall server with `--server https://<host>` (or `JETWALL_URL`), which also allows `--team <name>`. `--json` prints the API's JSON, `--bucket review,update` narrows it, and `--watch` refreshes every minute. See [cli/README.md](cli/README.md).
+
+```bash
+npx jetwall todo
+npx jetwall todo --server https://jetwall.example.com --watch
+```
+
+**HTTP API.** `GET /api/v1/me/actions` (optional `?team=<name>` and `?bucket=review,update`), with `Authorization: Bearer $(gh auth token)` or a signed-in browser session. Versioned JSON (fields are only ever added):
+
+```bash
+curl -s https://<host>/api/v1/me/actions -H "Authorization: Bearer $(gh auth token)"
+# {"version":1,"login":"octocat","generatedAt":"…","counts":{"review":2,"respond":1,"update":0,"ship":1},"total":4,
+#  "items":{"review":[{"repo":"org/app","number":42,"title":"…","url":"…","author":"…","isDraft":false,
+#            "reasons":["Review requested from you"],"nextStep":"Review it","since":"…"}], "respond":[…], …}}
+```
+
+Same identity, limits and safety as the MCP endpoint below: 401 for a bad token, 429 past 60 calls a minute, cross-site requests refused, no secrets in responses. `JETWALL_API=false` turns it off.
+
 ## AI agents (MCP)
 
 Jetwall is an [MCP](https://modelcontextprotocol.io) server at `/api/mcp` (Streamable HTTP, stateless), so an AI agent can work with the same PRs, nudges and priorities as the app.
@@ -152,6 +183,7 @@ claude mcp add --transport http jetwall https://<host>/api/mcp --header "Authori
 | Tool | What it does |
 | --- | --- |
 | `whoami` | The GitHub user the agent acts as, approver or not, and their Jetwall teams |
+| `my_action_items` | "What should I do next?": the review / respond / update / ship list above, for the user or a `team`, optionally one `bucket` |
 | `list_teams` | Teams: members, GitHub team, owned repos, Slack destination kind, notification settings |
 | `list_pull_requests` | Open PRs, filtered by `team`, `repo` and `section` (`review_requested`, `authored`, `stale`, `changes_requested`, `ready_to_merge`, `in_queue`) |
 | `get_pull_request` | One PR: reviews, CI, requested reviewers, unresolved threads, queue state, suggested nudge |
